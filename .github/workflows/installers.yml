@@ -27,6 +27,7 @@ jobs:
     outputs:
       sha: ${{ steps.source.outputs.sha }}
       run: ${{ steps.source.outputs.run }}
+      needs_signing: ${{ steps.source.outputs.needs_signing }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -119,7 +120,7 @@ jobs:
 
   sign-update:
     needs: package
-    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.reuse_run
+    if: ${{ always() && !cancelled() && needs.package.result == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && !inputs.reuse_run }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -169,6 +170,18 @@ jobs:
           pattern: Notentica-*
           merge-multiple: true
           path: artifacts/release-input
+      - name: Complete signing if the source build skipped signing
+        if: needs.release-check.outputs.needs_signing == 'true'
+        env:
+          NOTENTICA_UPDATE_SIGNING_KEY: ${{ secrets.NOTENTICA_UPDATE_SIGNING_KEY }}
+        run: node .release-source/tools/sign_update.cjs artifacts/release-input artifacts/release-input/Notentica-update.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: needs.release-check.outputs.needs_signing == 'true'
+        with:
+          name: Notentica-update-metadata
+          path: artifacts/release-input/Notentica-update.json
+          if-no-files-found: error
+          retention-days: 14
       - name: Verify files and prepare draft (never publish)
         env:
           GH_TOKEN: ${{ github.token }}

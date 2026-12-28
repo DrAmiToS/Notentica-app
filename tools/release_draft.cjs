@@ -122,22 +122,26 @@ async function resolveSource(env=process.env,api=request){
  // main branch and must have passed both package jobs and the signing job.
  if(env.GITHUB_EVENT_NAME!=='workflow_dispatch'||env.GITHUB_REF!=='refs/heads/main')throw Error('Подготовка выпуска разрешена только из main.');
  const input=env.NOTENTICA_REUSE_RUN||'';
- if(!input)return {sha:env.GITHUB_SHA,run:env.GITHUB_RUN_ID};
+ if(!input)return {sha:env.GITHUB_SHA,run:env.GITHUB_RUN_ID,needs_signing:false};
  if(env.NOTENTICA_DRAFT_REQUESTED!=='true'||! /^[1-9]\d*$/.test(input))throw Error('Укажите числовой ID готовой сборки и включите создание черновика.');
  const base=`https://api.github.com/repos/${env.GITHUB_REPOSITORY}`;
  const run=await api(`${base}/actions/runs/${input}`);
  if(run.status!=='completed'||run.head_branch!=='main'||!['push','workflow_dispatch'].includes(run.event)||run.path!=='.github/workflows/installers.yml'||run.head_repository?.full_name?.toLowerCase()!==env.GITHUB_REPOSITORY.toLowerCase()||! /^[a-f0-9]{40}$/.test(run.head_sha))throw Error('Можно использовать только завершённую сборку этого workflow из main данного репозитория.');
  const jobs=(await api(`${base}/actions/runs/${input}/jobs?per_page=100&filter=latest`)).jobs;
- for(const name of ['package (ubuntu-24.04, deb, linux-x64)','package (windows-2022, nsis, windows-x64)','sign-update'])if(!jobs.some(j=>j.name===name&&j.conclusion==='success'))throw Error(`В выбранном запуске не завершён этап ${name}.`);
+ for(const name of ['package (ubuntu-24.04, deb, linux-x64)','package (windows-2022, nsis, windows-x64)'])if(!jobs.some(j=>j.name===name&&j.conclusion==='success'))throw Error(`В выбранном запуске не завершён этап ${name}.`);
+ const signing=jobs.find(j=>j.name==='sign-update');
+ if(!signing||!['success','skipped'].includes(signing.conclusion))throw Error('В выбранном запуске не завершён этап sign-update.');
+ const needs_signing=signing.conclusion==='skipped';
  const artifacts=(await api(`${base}/actions/runs/${input}/artifacts?per_page=100`)).artifacts;
- for(const name of ['Notentica-linux-x64','Notentica-windows-x64','Notentica-update-metadata'])if(artifacts.filter(a=>a.name===name&&!a.expired).length!==1)throw Error(`Артефакт ${name} отсутствует, истёк или неоднозначен.`);
- return {sha:run.head_sha,run:input};
+ if(needs_signing&&artifacts.some(a=>a.name==='Notentica-update-metadata'))throw Error('Неожиданные метаданные пропущенного этапа подписи.');
+ for(const name of ['Notentica-linux-x64','Notentica-windows-x64',...(needs_signing?[]:['Notentica-update-metadata'])])if(artifacts.filter(a=>a.name===name&&!a.expired).length!==1)throw Error(`Артефакт ${name} отсутствует, истёк или неоднозначен.`);
+ return {sha:run.head_sha,run:input,needs_signing};
 }
 if(require.main===module)(async()=>{
  if(process.argv[2]==='resolve'){
   const source=await resolveSource();
   if(! /^[a-f0-9]{40}$/.test(source.sha)||! /^\d+$/.test(source.run))throw Error('Некорректный источник сборки.');
-  if(process.env.GITHUB_OUTPUT)fs.appendFileSync(process.env.GITHUB_OUTPUT,`sha=${source.sha}\nrun=${source.run}\n`);
+  if(process.env.GITHUB_OUTPUT)fs.appendFileSync(process.env.GITHUB_OUTPUT,`sha=${source.sha}\nrun=${source.run}\nneeds_signing=${source.needs_signing}\n`);
   console.log(JSON.stringify(source));return;
  }
  const env={...process.env,GITHUB_SHA:process.env.NOTENTICA_RELEASE_SHA||process.env.GITHUB_SHA,GITHUB_RUN_ID:process.env.NOTENTICA_RELEASE_RUN||process.env.GITHUB_RUN_ID,NOTENTICA_PREPARATION_RUN:process.env.GITHUB_RUN_ID};

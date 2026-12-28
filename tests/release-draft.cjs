@@ -82,10 +82,12 @@ test('reuse validates source, successful package/sign jobs and unexpired artifac
  const jobs=['package (ubuntu-24.04, deb, linux-x64)','package (windows-2022, nsis, windows-x64)','sign-update'].map(name=>({name,conclusion:'success'}));
  const artifacts=['Notentica-linux-x64','Notentica-windows-x64','Notentica-update-metadata'].map(name=>({name,expired:false}));
  const api=async url=>url.includes('/jobs?')?{jobs}:url.includes('/artifacts?')?{artifacts}:run;
- assert.deepEqual(await resolveSource(env,api),{sha:f.c.sha,run:'456'});
+ assert.deepEqual(await resolveSource(env,api),{sha:f.c.sha,run:'456',needs_signing:false});
  for(const field of ['head_branch','path']){const saved=run[field];run[field]='foreign';await assert.rejects(resolveSource(env,api));run[field]=saved;}
  run.head_repository.full_name='foreign/repo';await assert.rejects(resolveSource(env,api));run.head_repository.full_name=f.c.repo;
  jobs[2].conclusion='failure';await assert.rejects(resolveSource(env,api),/sign-update/);jobs[2].conclusion='success';
+ jobs[2].conclusion='skipped';await assert.rejects(resolveSource(env,api),/метаданные/);
+ artifacts.pop();assert.equal((await resolveSource(env,api)).needs_signing,true);
  artifacts[0].expired=true;await assert.rejects(resolveSource(env,api),/Артефакт/);
  await assert.rejects(resolveSource({...env,NOTENTICA_DRAFT_REQUESTED:'false'},api));
 });
