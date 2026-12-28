@@ -1,3 +1,4 @@
+import {readLocalImages} from './local-images.js';
 import {icon} from './icons.js';
 import {HtmlEditor as LegacyEditor,sanitize,codeText,frameStyle} from './editor.js';
 export {sanitize,codeText} from './editor.js';
@@ -11,7 +12,10 @@ export class HtmlEditor extends LegacyEditor {
             skin:false,content_css:false,content_style:frameStyle+'.mce-content-body .mce-offscreen-selection{left:-2000000px;max-width:1000000px;position:absolute}body{background:transparent}pre code{background:transparent}.mce-content-body [contenteditable=false]{cursor:default}.mce-item-selected{outline:2px solid #718bad}',
             content_security_policy:"default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
             plugins:'lists advlist link image table code searchreplace visualblocks charmap',menubar:false,
-            toolbar:'undo redo | blocks | bold italic underline | bullist numlist | table link image | ntCode ntSource ntHtml ntSave | searchreplace removeformat',
+            toolbar:'undo redo | blocks | bold italic underline | ntLists ntParagraph | ntInsert | ntAppearance | ntTools ntSave',
+            block_formats:'Paragraph=p;Heading 1=h1;Heading 2=h2;Heading 3=h3;Heading 4=h4;Heading 5=h5;Heading 6=h6;Blockquote=blockquote;Preformatted=pre',
+            font_family_formats:'Системный=system-ui,sans-serif;Arial=Arial,Helvetica,sans-serif;Verdana=Verdana,Geneva,sans-serif;Georgia=Georgia,serif;Times New Roman=Times New Roman,Liberation Serif,serif;Моноширинный=Consolas,Liberation Mono,monospace',
+            file_picker_types:'image',file_picker_callback:(callback)=>this.pickImage(callback),
             toolbar_mode:'sliding',resize:false,statusbar:false,promotion:false,branding:false,
             automatic_uploads:false,image_uploadtab:false,paste_data_images:true,images_upload_handler:()=>Promise.reject('Загрузка на сервер отключена.'),
             convert_urls:false,entity_encoding:'raw',browser_spellcheck:false,contextmenu:'link image table',
@@ -23,6 +27,24 @@ export class HtmlEditor extends LegacyEditor {
                 ed.ui.registry.addButton('ntHtml',{icon:'ntHtml',tooltip:'Вставить HTML / Markdown',onAction:()=>document.getElementById('html-paste')?.click()});
                 ed.ui.registry.addButton('ntSource',{icon:'ntSource',tooltip:'HTML-код заметки',onAction:()=>document.getElementById('html-edit')?.click()});
                 ed.ui.registry.addButton('ntSave',{icon:'ntSave',tooltip:'Сохранить · Ctrl+S',onAction:()=>document.getElementById('save')?.click()});
+                ed.ui.registry.addMenuItem('ntIndent',{text:'Увеличить отступ',icon:'indent',onAction:()=>ed.execCommand('Indent')});
+                ed.ui.registry.addMenuItem('ntOutdent',{text:'Уменьшить отступ',icon:'outdent',onAction:()=>ed.execCommand('Outdent')});
+                ed.ui.registry.addToggleMenuItem('ntQuote',{text:'Цитата',icon:'quote',onAction:()=>ed.execCommand('mceBlockQuote'),onSetup:api=>{
+                    const update=()=>api.setActive(ed.queryCommandState('mceBlockQuote'));update();ed.on('NodeChange',update);return ()=>ed.off('NodeChange',update);
+                }});
+                // Reuse native menus (including list styles and color palettes).
+                for(const [name,tooltip,iconName,items] of [
+                    ['ntLists','Списки','unordered-list','bullist numlist'],
+                    ['ntParagraph','Абзац','align-left','align | ntIndent ntOutdent | ntQuote'],
+                    ['ntInsert','Вставка','plus','link image inserttable | ntCode ntHtml'],
+                    ['ntAppearance','Оформление текста','typography','fontfamily | forecolor backcolor | removeformat'],
+                    ['ntTools','Инструменты','preferences','searchreplace | ntSource']
+                ])ed.ui.registry.addMenuButton(name,{icon:iconName,tooltip,fetch:callback=>callback(items)});
+                for(const [name,text,iconName,action] of [
+                    ['ntCode','Блок кода','ntCode',()=>this.insertHtml('<pre><code>Введите команду</code></pre><p><br></p>')],
+                    ['ntHtml','Вставить HTML / Markdown','ntHtml',()=>document.getElementById('html-paste')?.click()],
+                    ['ntSource','HTML-код заметки','ntSource',()=>document.getElementById('html-edit')?.click()]
+                ])ed.ui.registry.addMenuItem(name,{text,icon:iconName,onAction:action});
                 ed.on('BeforeSetContent PastePreProcess',event=>{event.content=this.prepare(event.content);});
                 ed.on('PreInit',()=>{
                     // Serializer filters strip transient UI from saved HTML.
@@ -49,6 +71,7 @@ export class HtmlEditor extends LegacyEditor {
                         box.replaceWith(original.content);
                     }
                     level.type='complete';level.fragments=null;level.content=t.innerHTML;
+                    this.normalizeUndoImages(level);if(event.lastLevel)this.normalizeUndoImages(event.lastLevel);
                 });
                 ed.on('AddUndo Undo Redo',event=>{this.undoPosition=ed.undoManager.data.indexOf(event.level);});
                 ed.on('ClearUndos',()=>{this.undoPosition=0;});
@@ -57,10 +80,12 @@ export class HtmlEditor extends LegacyEditor {
                 ed.on('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();document.getElementById('save')?.click();}});
                 this.handlePaste=e=>{
                     const data=e.clipboardData;if(!data)return;
+                    if(this.readOnly){e.preventDefault();return;}
                     e.preventDefault();e.stopImmediatePropagation();
                     if(data.getData('text/html'))this.insertHtml(data.getData('text/html'));
+                    else if(data.files?.length)void this.insertLocalImages(data.files);
                     else if(data.getData('text/plain'))this.command('insertText',data.getData('text/plain'));
-                    else if(data.files?.length)this.status('Для изображения из буфера используйте HTML со встроенной картинкой.');
+
                 };
                 ed.on('drop',e=>{e.preventDefault();e.stopImmediatePropagation();this.status('Используйте вставку из буфера.');});
             }
@@ -71,12 +96,59 @@ export class HtmlEditor extends LegacyEditor {
         this.body.addEventListener('mouseup',()=>this.captureRange());this.body.addEventListener('keyup',()=>this.captureRange());
         this.loading=false;
     }
-    prepare(html){
-        const t=document.createElement('template');t.innerHTML=String(html);
-        for(const img of t.content.querySelectorAll('img[src^="blob:"]')){
+    imageError(error){
+        this.tiny.notificationManager.open({type:'error',text:error.message||String(error),timeout:7000});
+    }
+    async pickImage(callback){
+        if(this.readOnly)return;
+        this.filePicker?.remove();
+        const input=document.createElement('input');input.type='file';input.accept='image/png,image/jpeg,image/gif,image/webp';input.hidden=true;
+        this.filePicker=input;document.body.append(input);
+        const generation=this.generation,dialog=document.querySelector('.tox-dialog');
+        input.oncancel=()=>input.remove();
+        input.onchange=async()=>{
+            const file=input.files?.[0];input.remove();if(!file)return;
+            try{
+                const [image]=await readLocalImages([file]);
+                if(generation!==this.generation||this.readOnly||!dialog?.isConnected)return;
+                this.checkImageSpace(image.src.length);
+                callback(image.src,{alt:''});
+            }catch(e){if(generation===this.generation&&!this.readOnly&&dialog?.isConnected)this.imageError(e);}
+        };
+        input.click();
+    }
+    checkImageSpace(length){
+        if(new TextEncoder().encode(this.serialize()).length+length+1024>32*1024*1024)throw Error('Изображение не помещается в заметку: максимальный размер заметки — 32 МиБ.');
+    }
+    async insertLocalImages(files){
+        if(this.readOnly)return;
+        // A live range follows edits, while the generation prevents insertion
+        // into another note, restored revision or undo state after async reading.
+        const generation=this.generation,range=this.tiny.selection.getRng().cloneRange();
+        try{
+            const images=await readLocalImages(files);
+            if(generation!==this.generation||this.readOnly||!this.body.contains(range.commonAncestorContainer))return;
+            this.checkImageSpace(images.reduce((sum,image)=>sum+image.src.length,0));
+            const fragment=this.doc.createElement('div');
+            for(const image of images){const img=this.doc.createElement('img');img.src=image.src;img.alt='';fragment.append(img);}
+            this.range=range;
+            this.tiny.undoManager.transact(()=>this.insertHtml(fragment.innerHTML));
+        }catch(e){if(generation===this.generation&&!this.readOnly)this.imageError(e);}
+    }
+    restoreLocalImageSources(root){
+        for(const img of root.querySelectorAll('img[src^="blob:"]')){
             const cached=this.tiny?.editorUpload.blobCache.getByUri(img.getAttribute('src'));
-            if(cached)img.setAttribute('src','data:'+cached.blob().type+';base64,'+cached.base64());
+            if(cached){img.setAttribute('src','data:'+cached.blob().type+';base64,'+cached.base64());if(img.getAttribute('data-mce-src')?.startsWith('blob:'))img.removeAttribute('data-mce-src');}
         }
+    }
+    normalizeUndoImages(level){
+        const html=level.type==='fragmented'?level.fragments.join(''):level.content;
+        if(!html?.includes('blob:'))return;
+        const t=document.createElement('template');t.innerHTML=html;this.restoreLocalImageSources(t.content);
+        level.type='complete';level.fragments=null;level.content=t.innerHTML;
+    }
+    prepare(html){
+        const t=document.createElement('template');t.innerHTML=String(html);this.restoreLocalImageSources(t.content);
         t.innerHTML=sanitize(t.innerHTML);
         t.content.querySelectorAll('pre br').forEach(n=>n.replaceWith('\n'));
         t.content.querySelectorAll('a[href]:empty:not([id])').forEach(n=>n.id='notentica-reference-'+(crypto.randomUUID?.()||Date.now().toString(36)+'-'+(++LegacyEditor.sequence)));
@@ -117,7 +189,8 @@ export class HtmlEditor extends LegacyEditor {
         this.loading=true;
         try{manager.add();manager.typing=false;}
         finally{this.loading=false;}
-        return {levels:structuredClone(manager.data),position:this.undoPosition||0,
+        const levels=structuredClone(manager.data);for(const level of levels)this.normalizeUndoImages(level);
+        return {levels,position:this.undoPosition||0,
             bookmark:this.tiny.selection.getBookmark(2,true)};
     }
     restoreSession(session){
@@ -181,5 +254,5 @@ export class HtmlEditor extends LegacyEditor {
         }catch(e){this.status('Не удалось сохранить изображение: '+(e.message||String(e)));if(record.box.isConnected){record.label.textContent='Не удалось сохранить: '+(e.message||String(e));}}
         finally{record.busy=false;if(record.box.isConnected){record.display.disabled=false;record.embed.disabled=this.readOnly;}}
     }
-    destroy(){this.tiny?.remove();this.input?.remove();}
+    destroy(){this.generation++;this.filePicker?.remove();this.tiny?.remove();this.input?.remove();}
 }

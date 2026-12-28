@@ -48,6 +48,16 @@ export async function runEditorChecks(data){
         const pastedCode=editor.body.querySelector('pre');
         check(!!editor.body.querySelector('table')&&!!pastedCode&&codeText(pastedCode)===chat.code,'HTML clipboard paste preserves table and code');
         const round=editor.serialize();editor.setHtml(round);check(codeText(editor.body.querySelector('pre'))===chat.code,'web editor round-trip keeps command text');
+        const bytes=Uint8Array.from(atob(data.sampleImage.split(',')[1]),c=>c.charCodeAt(0));
+        const localFile=new File([bytes],'synthetic.png',{type:'image/png'});
+        editor.setHtml('<p>Локальная картинка</p>');await editor.insertLocalImages([localFile]);
+        check(editor.body.querySelectorAll('img').length===1&&editor.serialize().includes(data.sampleImage),'local file embeds offline');
+        const imageHtml=editor.serialize(),imageSession=editor.captureSession();
+        editor.setHtml('<p>Другая вкладка</p>');editor.setHtml(imageHtml);editor.restoreSession(imageSession);
+        editor.tiny.undoManager.undo();check(editor.body.querySelectorAll('img').length===0,'one undo removes local image after tab restore');
+        editor.tiny.undoManager.redo();check(editor.serialize().includes(data.sampleImage),'redo restores local image after tab restore');
+        const localPending=editor.insertLocalImages([localFile]);editor.setHtml('<p>Новая заметка</p>');await localPending;
+        check(editor.serialize()==='<p>Новая заметка</p>','late local file cannot alter another note');
         return {passed:true,engine:navigator.userAgent,checks};
     }catch(error){return {passed:false,engine:navigator.userAgent,error:error.message,checks};}
     finally{editor.destroy();}

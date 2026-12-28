@@ -7,10 +7,11 @@ exports.check=async(page,prefix)=>{
  await page.getByRole('menuitemcheckbox',{name:'Заголовок 3',exact:true}).click();
  assert(await body.locator('h3').count());
  await body.locator('p').first().click();
- await page.locator('.tox-split-button__chevron').nth(1).click();
+ await page.getByRole('button',{name:'Списки',exact:true}).click();
+ await page.getByRole('menuitem',{name:'Нумерованный список',exact:true}).hover();
  const choices=page.locator('.tox-menu [role="menuitemradio"]');await choices.first().waitFor();await choices.nth(1).click();
  assert(await body.locator('ol').count());
- await page.getByRole('button',{name:'Таблица',exact:true}).click();await page.locator('.tox-menu').first().waitFor({state:'visible'});await page.keyboard.press('Escape');
+ await page.getByRole('button',{name:'Вставка',exact:true}).click();await page.getByRole('menuitem',{name:'Таблица',exact:true}).hover();await page.locator('.tox-menu').first().waitFor({state:'visible'});await page.keyboard.press('Escape');
  for(const theme of ['light','dark']){
   await page.locator('#settings').click();await page.locator('[data-settings-page=appearance]').click();await page.locator('#theme-choice').selectOption(theme);await page.locator('#settings-close').click();
   const tab=page.locator('[data-tab-id]').first();await tab.hover();await page.locator('#app-tooltip').waitFor({state:'visible'});

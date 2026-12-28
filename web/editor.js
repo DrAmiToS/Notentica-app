@@ -41,6 +41,7 @@ export const frameStyle=`
 html{--notentica-text-color:#272d36;--notentica-border-color:#cbd6e5;background:#fff}html.dark{--notentica-text-color:#e0e5ed;--notentica-border-color:#373f4b;color-scheme:dark;background:#252a32}html.dark body{color:var(--notentica-text-color)}html.dark pre{background:#20252d}html.dark td,html.dark th{border-color:#373f4b}html.dark [data-nt-image]{background:#20252d;border-color:#53647c}h2{font-size:19px}h3{font-size:16px}a{color:var(--link-accent,#37649b)}html.dark a{color:var(--link-accent,#9abcec)}
 
 body{margin:0;padding:20px 44px 50px;font:14px/1.85 system-ui,sans-serif;color:var(--notentica-text-color);overflow-wrap:anywhere;outline:none}
+blockquote{margin:12px 0;padding:4px 16px;border-left:3px solid var(--notentica-border-color)}
 img{max-width:100%;height:auto}table{border-collapse:collapse;max-width:100%}td,th{border:1px solid #cbd6e5;padding:6px 10px}
 pre{white-space:pre-wrap;overflow-wrap:anywhere;background:#eef2f8;padding:12px 54px 12px 16px;min-height:46px;box-sizing:border-box;font:13px/1.6 ui-monospace,monospace;border-radius:6px;position:relative}
 pre:has(>[data-nt-code-button]){padding:12px 54px 12px 16px!important}pre code{font:13px/1.6 ui-monospace,monospace}
