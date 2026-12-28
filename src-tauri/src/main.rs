@@ -1,0 +1,128 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod appearance;
+mod images;
+mod store;
+mod library;
+mod export;
+mod jobs;
+mod portable;
+use std::{path::PathBuf,sync::Mutex};
+use tauri::{Manager,State};
+use tauri_plugin_dialog::DialogExt;
+struct AppState{portable_root:Option<PathBuf>,jobs:jobs::Jobs,library:Mutex<library::Library>,smoke:Option<PathBuf>}
+async fn access<T:Send+'static>(app:tauri::AppHandle,op:impl FnOnce(&mut library::Library)->Result<T,String>+Send+'static)->Result<T,String>{
+    tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();let mut library=state.library.lock().map_err(|_|"Хранилище занято.")?;op(&mut library)}).await.map_err(|_|"Операция с данными не завершена.".to_string())?
+}
+#[tauri::command] async fn system_appearance()->Result<appearance::Appearance,String>{tauri::async_runtime::spawn_blocking(appearance::read).await.map_err(|_|"Не удалось прочитать оформление системы.".into())}
+#[tauri::command] async fn storage_location(app:tauri::AppHandle,session:Option<bool>)->Result<String,String>{
+    let portable=app.state::<AppState>().portable_root.clone();
+    access(app,move|l|{
+        if session==Some(true){if let Some(root)=portable{if let Ok(relative)=l.directory.strip_prefix(root){return Ok(format!("portable:{}",relative.to_string_lossy()));}}}
+        Ok(l.directory.to_string_lossy().into())
+    }).await
+}
+#[tauri::command] async fn pin_note(id:i64,pinned:bool,expected:String,app:tauri::AppHandle)->Result<String,String>{access(app,move|l|l.store.pin_note(id,pinned,&expected)).await}
+#[tauri::command] async fn pin_folder(id:i64,pinned:bool,app:tauri::AppHandle)->Result<(),String>{access(app,move|l|l.store.pin_folder(id,pinned)).await}
+#[tauri::command] async fn rename_note(id:i64,title:String,expected:String,app:tauri::AppHandle)->Result<String,String>{access(app,move|l|l.store.rename_note(id,&title,&expected)).await}
+#[tauri::command] async fn list_notes(app:tauri::AppHandle)->Result<Vec<store::Summary>,String>{access(app,move|l|l.store.list()).await}
+#[tauri::command] async fn search_notes(folder:Option<i64>,trash:bool,term:String,offset:usize,app:tauri::AppHandle)->Result<Vec<store::Summary>,String>{access(app,move|l|l.store.search(folder,trash,&term,offset)).await}
+#[tauri::command] async fn load_note(id:i64,app:tauri::AppHandle)->Result<store::Note,String>{access(app,move|l|l.store.note(id)).await}
+#[tauri::command] async fn save_note(id:i64,title:String,html:String,plain:String,expected:String,app:tauri::AppHandle)->Result<String,String>{access(app,move|l|l.store.save(id,&title,&html,&plain,&expected)).await}
+#[tauri::command] async fn new_note(folder_id:Option<i64>,app:tauri::AppHandle)->Result<i64,String>{access(app,move|l|l.store.create_in_folder(folder_id)).await}
+#[tauri::command] async fn list_folders(app:tauri::AppHandle)->Result<Vec<store::Folder>,String>{access(app,move|l|l.store.folders()).await}
+#[tauri::command] async fn create_folder(name:String,app:tauri::AppHandle)->Result<i64,String>{access(app,move|l|l.store.create_folder(&name)).await}
+#[tauri::command] async fn rename_folder(id:i64,name:String,app:tauri::AppHandle)->Result<(),String>{access(app,move|l|l.store.rename_folder(id,&name)).await}
+#[tauri::command] async fn delete_empty_folder(id:i64,app:tauri::AppHandle)->Result<(),String>{access(app,move|l|l.store.delete_empty_folder(id)).await}
+#[tauri::command] async fn move_note(id:i64,folder_id:i64,expected:String,app:tauri::AppHandle)->Result<String,String>{access(app,move|l|l.store.move_note(id,folder_id,&expected)).await}
+#[tauri::command] async fn set_deleted(id:i64,deleted:bool,expected:String,app:tauri::AppHandle)->Result<String,String>{access(app,move|l|l.store.set_deleted(id,deleted,&expected)).await}
+#[tauri::command] async fn list_revisions(id:i64,app:tauri::AppHandle)->Result<Vec<store::Revision>,String>{access(app,move|l|l.store.revisions(id)).await}
+#[tauri::command] async fn load_revision(id:i64,revision:Option<i64>,app:tauri::AppHandle)->Result<store::RevisionContent,String>{access(app,move|l|l.store.revision(id,revision)).await}
+#[tauri::command] async fn restore_revision(id:i64,revision:Option<i64>,expected:String,app:tauri::AppHandle)->Result<String,String>{access(app,move|l|l.store.restore_revision(id,revision,&expected)).await}
+#[tauri::command] async fn unindexed_notes(app:tauri::AppHandle)->Result<Vec<store::IndexItem>,String>{access(app,move|l|l.store.unindexed()).await}
+#[tauri::command] async fn index_text(id:i64,plain:String,expected:String,app:tauri::AppHandle)->Result<(),String>{access(app,move|l|l.store.index_text(id,&plain,&expected)).await}
+#[tauri::command] async fn start_import(app:tauri::AppHandle)->Result<Option<String>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let Some(file)=app.dialog().file().add_filter("Выгрузка Notentica",&["zip"]).blocking_pick_file() else{return Ok(None)};
+        let path=file.into_path().map_err(|_|"Некорректный путь.")?;let control=app.state::<AppState>().jobs.start()?;let id=control.id();
+        tauri::async_runtime::spawn_blocking(move||{
+            let result=std::panic::catch_unwind(std::panic::AssertUnwindSafe(||{let state=app.state::<AppState>();let mut library=state.library.lock().map_err(|_|"Хранилище занято.")?;library.store.import_progress(&path,|stage,n,total|control.progress(stage,n,total))})).unwrap_or_else(|_|Err("Не удалось завершить импорт. Перезапустите приложение.".into()));
+            control.finish(result);
+        });Ok(Some(id))
+    }).await.map_err(|_|"Не удалось начать импорт.".to_string())?
+}
+#[tauri::command] fn import_status(id:String,state:State<AppState>)->Result<jobs::Report,String>{state.jobs.status(&id)}
+#[tauri::command] fn cancel_import(id:String,state:State<AppState>)->Result<(),String>{state.jobs.cancel(&id)}
+#[tauri::command] async fn backup(app:tauri::AppHandle)->Result<bool,String>{
+    tauri::async_runtime::spawn_blocking(move||{let Some(file)=app.dialog().file().set_file_name("Notentica-backup.sqlite").blocking_save_file() else{return Ok(false);};let path=file.into_path().map_err(|_|"Некорректный путь.")?;app.state::<AppState>().library.lock().map_err(|_|"Хранилище занято.")?.store.backup(&path)?;Ok(true)}).await.map_err(|_|"Не удалось создать копию.")?
+}
+#[tauri::command] async fn load_external_image(url:String)->Result<images::LoadedImage,String>{tauri::async_runtime::spawn_blocking(move||images::fetch_image(&url)).await.map_err(|_|"Загрузка не выполнена.")?}
+#[tauri::command] async fn start_html_export(app:tauri::AppHandle)->Result<Option<export::Info>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let Some(file)=app.dialog().file().set_file_name("Notentica-notes.zip").add_filter("HTML-архив",&["zip"]).blocking_save_file() else{return Ok(None)};
+        let path=file.into_path().map_err(|_|"Некорректный путь.")?;let state=app.state::<AppState>();let mut library=state.library.lock().map_err(|_|"Хранилище занято.")?;
+        library.export=None;let export=export::Export::new(&library.store,&library.directory,&path)?;let info=export.info();library.export=Some(export);Ok(Some(info))
+    }).await.map_err(|_|"Не удалось начать экспорт.".to_string())?
+}
+#[tauri::command] async fn next_html_export(ticket:String,app:tauri::AppHandle)->Result<Option<export::Item>,String>{access(app,move|l|l.export.as_ref().filter(|e|e.ticket==ticket).ok_or("Экспорт не найден.")?.next()).await}
+#[tauri::command] async fn append_html_export(ticket:String,id:i64,html:String,app:tauri::AppHandle)->Result<(),String>{access(app,move|l|l.export.as_mut().filter(|e|e.ticket==ticket).ok_or("Экспорт не найден.")?.append(id,&html)).await}
+#[tauri::command] async fn finish_html_export(ticket:String,app:tauri::AppHandle)->Result<String,String>{access(app,move|l|{if l.export.as_ref().map(|e|e.ticket.as_str())!=Some(ticket.as_str()){return Err("Экспорт не найден.".into())}l.export.take().unwrap().finish()}).await}
+#[tauri::command] async fn cancel_html_export(ticket:String,app:tauri::AppHandle)->Result<(),String>{access(app,move|l|{if l.export.as_ref().map(|e|e.ticket.as_str())==Some(ticket.as_str()){l.export=None;}Ok(())}).await}
+#[tauri::command] async fn prepare_purge(id:Option<i64>,app:tauri::AppHandle)->Result<library::PurgePreview,String>{access(app,move|l|l.prepare_purge(id)).await}
+#[tauri::command] async fn confirm_purge(ticket:String,app:tauri::AppHandle)->Result<String,String>{access(app,move|l|l.purge(&ticket)).await}
+#[tauri::command] async fn cancel_purge(app:tauri::AppHandle)->Result<(),String>{access(app,|l|{l.cancel_purge();Ok(())}).await}
+#[tauri::command] async fn library_status(app:tauri::AppHandle)->Result<library::Status,String>{access(app,|l|Ok(l.status())).await}
+#[tauri::command] async fn set_automatic_backups(enabled:bool,app:tauri::AppHandle)->Result<library::Status,String>{access(app,move|l|l.set_automatic(enabled)).await}
+#[tauri::command] async fn automatic_backup(app:tauri::AppHandle)->Result<Option<String>,String>{access(app,|l|l.automatic_backup()).await}
+#[tauri::command] async fn choose_backup_directory(app:tauri::AppHandle)->Result<Option<library::Status>,String>{
+    let handle=app.clone();tauri::async_runtime::spawn_blocking(move||{
+        let Some(file)=handle.dialog().file().blocking_pick_folder() else{return Ok(None)};
+        let path=file.into_path().map_err(|_|"Некорректный путь.")?;
+        handle.state::<AppState>().library.lock().map_err(|_|"Хранилище занято.")?.set_backup_directory(&path).map(Some)
+    }).await.map_err(|_|"Не удалось выбрать папку.".to_string())?
+}
+#[tauri::command] async fn relocate_storage(app:tauri::AppHandle)->Result<Option<library::Status>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let Some(file)=app.dialog().file().set_title("Пустая папка для переноса хранилища").blocking_pick_folder() else{return Ok(None)};
+        let path=file.into_path().map_err(|_|"Некорректный путь.")?;
+        app.state::<AppState>().library.lock().map_err(|_|"Хранилище занято.")?.relocate(&path).map(Some)
+    }).await.map_err(|_|"Не удалось перенести хранилище.".to_string())?
+}
+#[tauri::command] async fn prepare_restore(app:tauri::AppHandle)->Result<Option<library::RestorePreview>,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let Some(file)=app.dialog().file().add_filter("Резервная копия Notentica",&["sqlite","db"]).blocking_pick_file() else{return Ok(None)};
+        let path=file.into_path().map_err(|_|"Некорректный путь.")?;
+        app.state::<AppState>().library.lock().map_err(|_|"Хранилище занято.")?.prepare_restore(&path).map(Some)
+    }).await.map_err(|_|"Не удалось проверить копию.".to_string())?
+}
+#[tauri::command] async fn confirm_restore(ticket:String,app:tauri::AppHandle)->Result<String,String>{access(app,move|l|l.restore(&ticket)).await}
+#[tauri::command] async fn cancel_restore(app:tauri::AppHandle)->Result<(),String>{access(app,|l|{l.cancel_restore();Ok(())}).await}
+#[tauri::command] async fn close_window(app:tauri::AppHandle)->Result<(),String>{
+    if app.state::<AppState>().jobs.running(){return Err("Дождитесь завершения или отмены импорта.".into())}
+    access(app.clone(),|l|{
+        let busy:i64=l.store.db.query_row("PRAGMA wal_checkpoint(TRUNCATE)",[],|r|r.get(0)).map_err(|e|format!("Не удалось завершить запись: {e}"))?;
+        if busy!=0{return Err("База занята. Повторите закрытие окна.".into())}Ok(())
+    }).await?;app.exit(0);Ok(())
+}
+#[tauri::command] fn smoke_enabled(state:State<AppState>)->bool{state.smoke.is_some()}
+#[tauri::command] fn smoke_report(report:serde_json::Value,state:State<AppState>,app:tauri::AppHandle)->Result<(),String>{let path=state.smoke.as_ref().ok_or("Проверка не включена.")?;std::fs::write(path,serde_json::to_vec_pretty(&report).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;app.exit(if report["passed"]==true{0}else{1});Ok(())}
+fn arg(name:&str)->Option<String>{let args:Vec<_>=std::env::args().collect();args.windows(2).find(|a|a[0]==name).map(|a|a[1].clone())}
+fn main(){
+    let data=arg("--data-dir").map(PathBuf::from);
+    let import=arg("--import").map(PathBuf::from);
+    let smoke=arg("--smoke-output").map(PathBuf::from);
+    tauri::Builder::default().plugin(tauri_plugin_dialog::init())
+        .setup(move|app|{
+            let portable_root=portable::data_root(&std::env::current_exe()?,data.is_some());
+            let root=match data.or_else(||portable_root.clone()){Some(root)=>root,None=>app.path().app_local_data_dir()?};
+            let mut library=library::Library::open(&root).map_err(std::io::Error::other)?;
+            if let Some(path)=import{library.store.import_path(&path).map_err(std::io::Error::other)?;}
+            let portable_root=portable_root.map(|path|path.canonicalize()).transpose()?;
+            let mut window=tauri::WebviewWindowBuilder::from_config(app,&app.config().app.windows[0])?;
+            if let Some(root)=&portable_root{window=window.data_directory(root.join("webview"));}
+            app.manage(AppState{portable_root,jobs:jobs::Jobs::default(),library:Mutex::new(library),smoke});
+            window.build()?;Ok(())
+        })
+        .on_window_event(|window,event|{if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();if let Some(web)=window.app_handle().get_webview_window("main"){let _=web.eval("window.notenticaRequestClose && window.notenticaRequestClose()");}}})
+        .invoke_handler(tauri::generate_handler![prepare_purge,confirm_purge,cancel_purge,start_html_export,next_html_export,append_html_export,finish_html_export,cancel_html_export,library_status,set_automatic_backups,automatic_backup,choose_backup_directory,relocate_storage,prepare_restore,confirm_restore,cancel_restore,system_appearance,storage_location,pin_note,pin_folder,rename_note,set_deleted,list_revisions,load_revision,restore_revision,unindexed_notes,index_text,list_notes,search_notes,load_note,save_note,new_note,list_folders,create_folder,rename_folder,delete_empty_folder,move_note,start_import,import_status,cancel_import,backup,load_external_image,close_window,smoke_enabled,smoke_report])
+        .run(tauri::generate_context!()).expect("Не удалось запустить прототип Notentica");
+}

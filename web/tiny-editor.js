@@ -1,0 +1,185 @@
+import {icon} from './icons.js';
+import {HtmlEditor as LegacyEditor,sanitize,codeText,frameStyle} from './editor.js';
+export {sanitize,codeText} from './editor.js';
+
+// Keep the storage/loader contract while replacing only the editing engine.
+export class HtmlEditor extends LegacyEditor {
+    async init(){
+        const input=document.createElement('textarea');input.id=this.frame.id||'editor-check-'+(++LegacyEditor.sequence);
+        this.frame.replaceWith(input);this.input=input;this.loading=true;
+        const [tiny]=await tinymce.init({target:input,license_key:'gpl',base_url:'tinymce',suffix:'.min',language:'ru',language_url:'tinymce/ru.js',
+            skin:false,content_css:false,content_style:frameStyle+'.mce-content-body .mce-offscreen-selection{left:-2000000px;max-width:1000000px;position:absolute}body{background:transparent}pre code{background:transparent}.mce-content-body [contenteditable=false]{cursor:default}.mce-item-selected{outline:2px solid #718bad}',
+            content_security_policy:"default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
+            plugins:'lists advlist link image table code searchreplace visualblocks charmap',menubar:false,
+            toolbar:'undo redo | blocks | bold italic underline | bullist numlist | table link image | ntCode ntSource ntHtml ntSave | searchreplace removeformat',
+            toolbar_mode:'sliding',resize:false,statusbar:false,promotion:false,branding:false,
+            automatic_uploads:false,image_uploadtab:false,paste_data_images:true,images_upload_handler:()=>Promise.reject('Загрузка на сервер отключена.'),
+            convert_urls:false,entity_encoding:'raw',browser_spellcheck:false,contextmenu:'link image table',
+            extended_valid_elements:'a[href|target|rel|id|name|title|class|style|aria-label]',
+            setup:ed=>{
+                this.tiny=ed;
+                for(const [name,key] of [['ntCode','code'],['ntHtml','paste'],['ntSource','html'],['ntSave','save']])ed.ui.registry.addIcon(name,icon(key));
+                ed.ui.registry.addButton('ntCode',{icon:'ntCode',tooltip:'Блок кода',onAction:()=>this.insertHtml('<pre><code>Введите команду</code></pre><p><br></p>')});
+                ed.ui.registry.addButton('ntHtml',{icon:'ntHtml',tooltip:'Вставить HTML / Markdown',onAction:()=>document.getElementById('html-paste')?.click()});
+                ed.ui.registry.addButton('ntSource',{icon:'ntSource',tooltip:'HTML-код заметки',onAction:()=>document.getElementById('html-edit')?.click()});
+                ed.ui.registry.addButton('ntSave',{icon:'ntSave',tooltip:'Сохранить · Ctrl+S',onAction:()=>document.getElementById('save')?.click()});
+                ed.on('BeforeSetContent PastePreProcess',event=>{event.content=this.prepare(event.content);});
+                ed.on('PreInit',()=>{
+                    // Serializer filters strip transient UI from saved HTML.
+                    // Temporary previews and UI must never enter either of them.
+                    ed.serializer.addNodeFilter('figure,span',nodes=>{
+                        for(const node of nodes){const id=node.attr('data-nt-image');if(!id)continue;
+                            const record=this.records.get(id);if(!record){node.remove();continue;}
+                            const t=document.createElement('template');t.innerHTML=sanitize(record.original);const img=t.content.firstElementChild;
+                            if(record.base)img.setAttribute('data-notentica-base-url',record.base);
+                            const replacement=new tinymce.html.Node('img',1);for(const attr of img.attributes)replacement.attr(attr.name,attr.value);node.replace(replacement);
+                        }
+                    });
+                });
+                ed.on('BeforeAddUndo',event=>{
+                    const level=event.level;if(!level)return;
+                    if(this.restoringLevel){Object.assign(level,structuredClone(this.restoringLevel));return;}
+                    const t=document.createElement('template');t.innerHTML=level.type==='fragmented'?level.fragments.join(''):level.content;
+                    t.content.querySelectorAll('[data-nt-ui]').forEach(n=>n.remove());
+                    for(const box of t.content.querySelectorAll('[data-nt-image]')){
+                        const record=this.records.get(box.getAttribute('data-nt-image'));
+                        if(!record){box.remove();continue;}
+                        const original=document.createElement('template');original.innerHTML=sanitize(record.original);
+                        if(record.base)original.content.firstElementChild.setAttribute('data-notentica-base-url',record.base);
+                        box.replaceWith(original.content);
+                    }
+                    level.type='complete';level.fragments=null;level.content=t.innerHTML;
+                });
+                ed.on('AddUndo Undo Redo',event=>{this.undoPosition=ed.undoManager.data.indexOf(event.level);});
+                ed.on('ClearUndos',()=>{this.undoPosition=0;});
+                ed.on('SetContent',event=>{if(ed.initialized){this.doc=ed.getDoc();this.body=ed.getBody();if(!event.selection){this.generation++;this.records.clear();}this.decorate(this.body);}});
+                ed.on('input change Undo Redo',()=>{if(!this.loading){this.decorate(this.body);this.changed();this.status();}});
+                ed.on('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();document.getElementById('save')?.click();}});
+                this.handlePaste=e=>{
+                    const data=e.clipboardData;if(!data)return;
+                    e.preventDefault();e.stopImmediatePropagation();
+                    if(data.getData('text/html'))this.insertHtml(data.getData('text/html'));
+                    else if(data.getData('text/plain'))this.command('insertText',data.getData('text/plain'));
+                    else if(data.files?.length)this.status('Для изображения из буфера используйте HTML со встроенной картинкой.');
+                };
+                ed.on('drop',e=>{e.preventDefault();e.stopImmediatePropagation();this.status('Используйте вставку из буфера.');});
+            }
+        });
+        this.tiny=tiny;tiny.editorUpload.addFilter(()=>false);this.doc=tiny.getDoc();this.body=tiny.getBody();this.frame=tiny.iframeElement;
+        this.body.addEventListener('paste',this.handlePaste,true);
+        this.doc.addEventListener('click',e=>{if(e.target.closest('a'))e.preventDefault();},true);
+        this.body.addEventListener('mouseup',()=>this.captureRange());this.body.addEventListener('keyup',()=>this.captureRange());
+        this.loading=false;
+    }
+    prepare(html){
+        const t=document.createElement('template');t.innerHTML=String(html);
+        for(const img of t.content.querySelectorAll('img[src^="blob:"]')){
+            const cached=this.tiny?.editorUpload.blobCache.getByUri(img.getAttribute('src'));
+            if(cached)img.setAttribute('src','data:'+cached.blob().type+';base64,'+cached.base64());
+        }
+        t.innerHTML=sanitize(t.innerHTML);
+        t.content.querySelectorAll('pre br').forEach(n=>n.replaceWith('\n'));
+        t.content.querySelectorAll('a[href]:empty:not([id])').forEach(n=>n.id='notentica-reference-'+(crypto.randomUUID?.()||Date.now().toString(36)+'-'+(++LegacyEditor.sequence)));
+        return t.innerHTML;
+    }
+    decorate(root,base=''){
+        if(!root)return;
+        // Buttons are transient; rebuilding listeners also handles restored DOM.
+        root.querySelectorAll('[data-nt-code-button]').forEach(n=>n.remove());
+        super.decorate(root,base);
+        root.querySelectorAll('[data-nt-code-button]').forEach(n=>n.setAttribute('data-mce-bogus','all'));
+    }
+    placeholder(img,raw,base){
+        super.placeholder(img,raw,base);
+        const r=[...this.records.values()].at(-1);
+        r.box.classList.add('mceNonEditable');
+        r.embed.disabled=this.readOnly||!r.url;
+    }
+    setReadOnly(value){
+        if(!this.tiny)return;this.readOnly=value;
+        const mode=value?'readonly':'design';if(this.tiny.mode.get()!==mode)this.tiny.mode.set(mode);
+        for(const r of this.records.values())r.embed.disabled=value||r.busy||!r.url;
+    }
+    setVisible(value){this.tiny.getContainer().hidden=!value;}
+    setTheme(theme,accent){
+        if(!this.doc)return;super.setTheme(theme,accent);
+        const dark=document.getElementById('tiny-dark-skin');if(dark)dark.media=theme==='dark'?'all':'not all';
+    }
+    setHtml(html,base=''){
+        this.loading=true;this.generation++;this.records.clear();this.range=null;
+        const t=document.createElement('template');t.innerHTML=this.prepare(html);
+        if(base)t.content.querySelectorAll('img').forEach(n=>n.setAttribute('data-notentica-base-url',base));
+        this.tiny.setContent(t.innerHTML);this.decorate(this.body,base);this.tiny.undoManager.reset();this.tiny.setDirty(false);this.loading=false;this.status();
+    }
+    captureSession(){
+        const manager=this.tiny.undoManager;
+        // Commit the last typing group before taking a per-note snapshot.
+        this.loading=true;
+        try{manager.add();manager.typing=false;}
+        finally{this.loading=false;}
+        return {levels:structuredClone(manager.data),position:this.undoPosition||0,
+            bookmark:this.tiny.selection.getBookmark(2,true)};
+    }
+    restoreSession(session){
+        const manager=this.tiny.undoManager;
+        this.loading=true;
+        try{
+            manager.clear();
+            // TinyMCE 8.12 keeps its cursor private. Build the prefix through add(),
+            // then attach the redo tail; never assign an imaginary public index.
+            for(const level of session.levels.slice(0,session.position+1)){
+                this.restoringLevel=level;manager.add();
+            }
+            manager.data=structuredClone(session.levels);
+            this.undoPosition=session.position;
+            this.tiny.selection.moveToBookmark(session.bookmark);
+            manager.beforeChange();this.captureRange();this.tiny.setDirty(false);
+            this.tiny.nodeChanged();
+        }finally{this.restoringLevel=null;this.loading=false;}
+    }
+    serialize(){
+        const t=document.createElement('template');t.innerHTML=this.tiny.getContent();
+        for(const img of t.content.querySelectorAll('img[data-notentica-remote-src]')){
+            img.setAttribute('src',img.getAttribute('data-notentica-remote-src'));img.removeAttribute('data-notentica-remote-src');
+        }
+        return t.innerHTML;
+    }
+    focus(){this.tiny.focus();if(this.range&&this.body.contains(this.range.commonAncestorContainer))this.tiny.selection.setRng(this.range);}
+    captureRange(){if(this.tiny?.initialized)this.range=this.tiny.selection.getRng().cloneRange();}
+    command(name,value=null){
+        if(this.readOnly)return;this.focus();
+        if(name==='insertText'){const t=this.doc.createElement('div');t.textContent=value;this.tiny.insertContent(t.innerHTML.replace(/\n/g,'<br>'));}
+        else this.tiny.execCommand(name,false,value);
+        this.decorate(this.body);this.captureRange();this.changed();
+    }
+    insertHtml(html,base=''){
+        if(this.readOnly)return;this.focus();const t=document.createElement('template');t.innerHTML=this.prepare(html);
+        if(base)t.content.querySelectorAll('img').forEach(n=>n.setAttribute('data-notentica-base-url',base));
+        this.tiny.insertContent(t.innerHTML);this.decorate(this.body,base);this.captureRange();this.changed();this.status();
+    }
+    normalizeHtml(html){return this.prepare(tinymce.html.Serializer({entity_encoding:'raw'},this.tiny.schema).serialize(this.tiny.parser.parse(this.prepare(html))));}
+    replaceHtml(html){
+        if(this.readOnly)return;
+        this.loading=true;
+        try{this.tiny.undoManager.transact(()=>this.tiny.setContent(this.prepare(html)));}
+        finally{this.loading=false;}
+        this.range=null;this.changed();this.status();
+    }
+    async load(record,persist){
+        if(!persist)return super.load(record,false);
+        if(record.busy||!record.url||this.readOnly)return;
+        record.busy=true;record.display.disabled=record.embed.disabled=true;record.label.textContent='Загружаем изображение…';
+        try{
+            const result=record.loaded||await this.loadImage(record.url);
+            if(record.generation!==this.generation||!record.box.isConnected||this.readOnly)return;
+            if(!/^data:image\/(png|jpeg|gif|webp);base64,[a-z0-9+/=\r\n]+$/i.test(result.data_url)||result.data_url.length>12*1024*1024)throw Error('Неподдерживаемое изображение.');
+            const t=document.createElement('template');t.innerHTML=sanitize(record.original);const img=t.content.firstElementChild;
+            img.removeAttribute('data-notentica-remote-src');img.removeAttribute('data-notentica-base-url');img.setAttribute('src',result.data_url);img.setAttribute('data-notentica-source',record.url);
+            this.tiny.undoManager.transact(()=>record.box.replaceWith(this.doc.importNode(img,true)));
+            this.changed();this.status();
+            await this.persist();
+        }catch(e){this.status('Не удалось сохранить изображение: '+(e.message||String(e)));if(record.box.isConnected){record.label.textContent='Не удалось сохранить: '+(e.message||String(e));}}
+        finally{record.busy=false;if(record.box.isConnected){record.display.disabled=false;record.embed.disabled=this.readOnly;}}
+    }
+    destroy(){this.tiny?.remove();this.input?.remove();}
+}

@@ -1,0 +1,38 @@
+{
+  "bundle": {
+    "active": true,
+    "targets": [
+      "deb",
+      "nsis"
+    ],
+    "category": "Productivity",
+    "shortDescription": "Локальные заметки без облака",
+    "longDescription": "Notentica — локальный редактор заметок с папками, историей, резервными копиями и импортом выгрузки сервиса.",
+    "icon": [
+      "../assets/brand/notentica.png",
+      "../assets/brand/notentica.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper",
+        "silent": true
+      },
+      "nsis": {
+        "languages": [
+          "Russian"
+        ],
+        "displayLanguageSelector": false,
+        "installMode": "currentUser"
+      }
+    },
+    "linux": {
+      "deb": {}
+    },
+    "license": "GPL-3.0-or-later",
+    "licenseFile": "../LICENSE",
+    "resources": {
+      "../artifacts/licenses/": "licenses/",
+      "../THIRD_PARTY_NOTICES.md": "THIRD_PARTY_NOTICES.md"
+    }
+  }
+}
