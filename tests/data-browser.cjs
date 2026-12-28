@@ -43,17 +43,48 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  try{
   await page.goto('http://notentica.test/');await idle();await page.waitForFunction(()=>document.querySelectorAll('#notes [data-note-id]').length===100);
   await page.click('#more-notes');await page.waitForFunction(()=>document.querySelector('#notes [data-note-id]')?.dataset.noteId==='101');
+  await page.click('#notes [data-note-id="101"]');await idle();
+  await page.evaluate(()=>{
+   const list=document.querySelector('#notes');list.scrollTop=120;
+   window.test.savedNodes=[...list.children];window.test.savedFolders=[...document.querySelector('#folders').children];
+   window.test.savedTabs=[...document.querySelector('#tabs').children];window.test.savedScroll=list.scrollTop;
+   window.test.removed=0;window.test.observer=new MutationObserver(records=>{for(const r of records)window.test.removed+=r.removedNodes.length;});
+   window.test.observer.observe(list,{childList:true});
+  });
+  await page.fill('#title','Сохранение на второй странице');await page.keyboard.press('Control+s');
+  await page.waitForFunction(()=>document.querySelector('#status').textContent==='Сохранено на компьютере');
+  await page.waitForTimeout(250);
+  assert(await page.evaluate(()=>{
+   const list=document.querySelector('#notes');return window.test.removed===0&&window.test.savedNodes.every((n,i)=>n===list.children[i])&&
+    window.test.savedFolders.every((n,i)=>n===document.querySelector('#folders').children[i])&&window.test.savedTabs.every((n,i)=>n===document.querySelector('#tabs').children[i])&&
+    list.scrollTop===window.test.savedScroll&&document.activeElement.id==='title';
+  }));
+  assert.equal(await page.locator('#notes [data-note-id="101"] .note-title').textContent(),'Сохранение на второй странице');
+  await page.fill('#title','Заметка 101');
+  await page.waitForFunction(()=>document.querySelector('#notes [data-note-id="101"] .note-title').textContent==='Заметка 101');
+  assert.equal(await page.evaluate(()=>window.test.removed),0);
+  await page.evaluate(()=>window.test.observer.disconnect());
   await page.click('#previous-notes');await page.waitForFunction(()=>document.querySelector('#notes [data-note-id]')?.dataset.noteId==='1');
   await page.click('#notes [data-note-id="2"]');await idle();
   await page.fill('#search','Заметка 20');await page.waitForFunction(()=>document.querySelectorAll('#notes [data-note-id]').length===6);
   await page.evaluate(()=>window.notenticaRequestClose());await page.reload();await idle();
   assert.equal(await page.inputValue('#title'),'Заметка 2');assert.equal(await page.inputValue('#search'),'Заметка 20');
-  assert.equal(await page.locator('#tabs [data-tab-id]').count(),2);
+  assert.equal(await page.locator('#tabs [data-tab-id]').count(),3);
   const stored=await page.evaluate(()=>localStorage.getItem('notentica-session-v1:/synthetic/library'));assert(!stored.includes('html'));assert(!Object.hasOwn(JSON.parse(stored),'title')); 
   await page.evaluate(()=>{window.test.searchDelay=400;window.test.maxSearch=0;});
   for(const term of ['Заметка','Заметка 1','Заметка 20']){await page.fill('#search',term);await page.waitForTimeout(180);}
   await page.waitForFunction(()=>document.querySelectorAll('#notes [data-note-id]').length===6&&window.test.activeSearch===0);
   assert.equal(await page.evaluate(()=>window.test.maxSearch),1);await page.evaluate(()=>window.test.searchDelay=0);
+  await page.click('#notes [data-note-id="20"]');await idle();
+  await page.evaluate(()=>{window.test.searchDelay=400;window.test.keptRow=document.querySelector('#notes [data-note-id="200"]');});
+  await page.fill('#title','Больше не соответствует поиску');await page.keyboard.press('Control+s');
+  await page.waitForFunction(()=>window.test.activeSearch===1);
+  assert.equal(await page.locator('#notes [data-note-id]').count(),6);
+  await page.waitForFunction(()=>document.querySelectorAll('#notes [data-note-id]').length===5&&window.test.activeSearch===0);
+  assert(await page.evaluate(()=>window.test.keptRow===document.querySelector('#notes [data-note-id="200"]')));
+  await page.fill('#title','Заметка 20');await page.keyboard.press('Control+s');
+  await page.waitForFunction(()=>document.querySelectorAll('#notes [data-note-id]').length===6&&window.test.activeSearch===0);
+  await page.evaluate(()=>window.test.searchDelay=0);
   await settings();await page.click('#export-html');await idle();
   const exported=await page.evaluate(()=>window.test.exported[0]);assert(exported.includes('data:image/png'));assert(!exported.includes('<script'));assert(!exported.includes('src="https:'));
   await settings();await page.click('#import');await page.waitForSelector('#operation-dialog[open]');await page.click('#operation-cancel');await idle();assert(await page.evaluate(()=>window.test.cancelled));
@@ -62,6 +93,6 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await settings();await page.click('#restore-backup');await idle();await page.click('#restore-backup-cancel');assert(await page.evaluate(()=>window.test.calls.includes('cancel_restore')));
   await page.click('#restore-backup');await idle();await page.evaluate(()=>window.test.failRestore=true);await page.click('#restore-backup-confirm');await idle();assert(await page.locator('#restore-backup-error').textContent());assert(await page.locator('#restore-backup-dialog').evaluate(d=>d.open));
   await page.evaluate(()=>window.test.failRestore=false);await page.click('#restore-backup-confirm');await idle();assert.equal(await page.inputValue('#title'),'Восстановленная');assert.equal(await page.locator('#tabs [data-tab-id]').count(),1);
-  assert.deepEqual(errors,[]);const report={passed:true,checks:['paged list','coalesced slow search','session restart','offline export','cancel import','purge confirmation','restore cancel/failure/success']};fs.writeFileSync('artifacts/data060-browser.json',JSON.stringify(report,null,2));console.log(report);
+  assert.deepEqual(errors,[]);const report={passed:true,checks:['paged list','stable rows, folders, tabs and scroll on save/autosave','filtered save removes and restores matching row','coalesced slow search','session restart','offline export','cancel import','purge confirmation','restore cancel/failure/success']};fs.writeFileSync('artifacts/data060-browser.json',JSON.stringify(report,null,2));console.log(report);
  }finally{await browser.close();}
 })().catch(e=>{console.error(e);process.exit(1);});
