@@ -1,4 +1,6 @@
+import {installSyntax} from './code-presentation.js';
 import {sanitize,frameStyle} from './editor.js';
+import {decorateChecklists} from './block-editing.js';
 export function createHistoryPreview(frame,{externalPlaceholders=false}={}){
  function syncTheme(){
   const root=frame.contentDocument?.documentElement;if(!root)return;
@@ -6,10 +8,12 @@ export function createHistoryPreview(frame,{externalPlaceholders=false}={}){
   root.classList.toggle('dark',document.body.classList.contains('dark'));
   root.style.setProperty('--link-accent',getComputedStyle(document.body).getPropertyValue('--accent').trim());
  }
- frame.addEventListener('load',syncTheme);
+ let syntax;frame.addEventListener('load',()=>{syncTheme();syntax?.destroy();syntax=installSyntax(frame.contentDocument);});
  window.addEventListener('notentica:appearance',syncTheme);
  return html=>{
+  syntax?.destroy();syntax=null;
   const preview=document.createElement('template');preview.innerHTML=sanitize(html);
+  decorateChecklists({doc:document,readOnly:true},preview.content);
   if(externalPlaceholders)for(const img of preview.content.querySelectorAll('img[data-notentica-remote-src],img[data-src],img[data-lazy-src]')){
    const box=document.createElement('figure');box.className='external-preview';box.textContent='Внешнее изображение'+(img.alt?' — '+img.alt:'')+'. Можно загрузить в заметке по запросу.';img.replaceWith(box);
   }

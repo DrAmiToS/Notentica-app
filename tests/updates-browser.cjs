@@ -14,6 +14,8 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
  try{
   await page.goto('http://notentica.test/');
   await page.evaluate(async()=>{
+   // This isolated component test omits application startup scripts.
+   document.querySelector('#startup-loading')?.remove();
    const {createUpdates}=await import('./updates.js');
    window.t={time:100000,busy:false,calls:[],installs:[],state:{current:'0.7.0',supported:true,platform:'windows-x64-portable',phase:'idle',version:'0.8.0',notes:'# Новая версия\n\n'+('Описание изменений.\n\n'.repeat(60))+'<img src="https://example.invalid/leak"><script>window.injected=true</script>',ready:false,scheduled:false,pending_at_startup:false,size:100,received:0,error:null}};
    t.start=async()=>{t.ui?.stop();t.ui=createUpdates({clock:()=>t.time,canInstall:()=>!t.busy,install:async v=>{t.installs.push(v);},invoke:async(cmd,a)=>{

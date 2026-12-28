@@ -13,5 +13,11 @@ export function exportHtml(html){
   try{const url=new URL(href);if(!['http:','https:','mailto:'].includes(url.protocol))a.removeAttribute('href');}
   catch(_){a.removeAttribute('href');}
  }
- template.content.querySelectorAll('[data-nt-ui]').forEach(n=>n.remove());return template.innerHTML;
+ template.content.querySelectorAll('[data-nt-ui]').forEach(n=>n.remove());
+ for(const li of template.content.querySelectorAll('ul[data-notentica-checklist="true"]>li')){
+  const box=document.createElement('input');box.type='checkbox';box.setAttribute('disabled','');
+  if(li.getAttribute('data-notentica-checked')==='true')box.setAttribute('checked','');
+  box.setAttribute('aria-label',box.hasAttribute('checked')?'Выполнено':'Не выполнено');li.prepend(box);
+ }
+ return template.innerHTML;
 }

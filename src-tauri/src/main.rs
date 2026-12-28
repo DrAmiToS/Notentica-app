@@ -7,10 +7,30 @@ mod export;
 mod jobs;
 mod portable;
 mod updates;
+mod window_session;
 use std::{path::PathBuf,sync::Mutex};
 use tauri::{Manager,State};
 use tauri_plugin_dialog::DialogExt;
 struct AppState{updates:std::sync::Arc<updates::Updates>,portable_root:Option<PathBuf>,jobs:jobs::Jobs,library:Mutex<library::Library>,smoke:Option<PathBuf>}
+fn zoom_factor(percent:f64)->Result<f64,String>{if percent.is_finite()&&(75.0..=200.0).contains(&percent){Ok(percent/100.0)}else{Err("Масштаб должен быть от 75 до 200%.".into())}}
+#[tauri::command] fn window_zoom(window:tauri::WebviewWindow,percent:f64)->Result<(),String>{window.set_zoom(zoom_factor(percent)?).map_err(|e|e.to_string())}
+#[tauri::command] fn window_ready(window:tauri::WebviewWindow,dark:bool,zoom:Option<f64>){let _=window.set_zoom(zoom_factor(zoom.unwrap_or(100.0)).unwrap_or(1.0));let state=window.state::<window_session::WindowSession>();state.appearance(&window,dark);state.show(&window);}
+#[tauri::command] fn app_info(app:tauri::AppHandle)->serde_json::Value{serde_json::json!({"name":"Notentica","version":app.package_info().version.to_string()})}
+#[tauri::command] fn open_project_page(page:Option<String>)->Result<(),String>{
+    let url=match page.as_deref(){None|Some("repository")=>"https://github.com/DrAmiToS/Notentica-app",Some("issues")=>"https://github.com/DrAmiToS/Notentica-app/issues/new/choose",_=>return Err("Неизвестная страница проекта.".into())};
+    #[cfg(target_os="windows")]{
+        use windows::{core::{w,HSTRING},Win32::UI::{Shell::ShellExecuteW,WindowsAndMessaging::SW_SHOWNORMAL}};
+        let result=unsafe{ShellExecuteW(None,w!("open"),&HSTRING::from(url),None,None,SW_SHOWNORMAL)};
+        if (result.0 as isize)<=32{return Err("Не удалось открыть браузер. Скопируйте ссылку с помощью контекстного меню.".into());}
+    }
+    #[cfg(target_os="linux")]{
+        let mut child=std::process::Command::new("xdg-open").arg(url).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map_err(|e|format!("Не удалось открыть браузер: {e}"))?;
+        std::thread::spawn(move||{let _=child.wait();});
+    }
+    #[cfg(not(any(target_os="windows",target_os="linux")))]{return Err("Откройте ссылку в браузере вручную.".into());}
+    Ok(())
+}
+#[tauri::command] fn window_appearance(window:tauri::WebviewWindow,dark:bool){window.state::<window_session::WindowSession>().appearance(&window,dark);}
 async fn access<T:Send+'static>(app:tauri::AppHandle,op:impl FnOnce(&mut library::Library)->Result<T,String>+Send+'static)->Result<T,String>{
     tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();let mut library=state.library.lock().map_err(|_|"Хранилище занято.")?;op(&mut library)}).await.map_err(|_|"Операция с данными не завершена.".to_string())?
 }
@@ -130,13 +150,29 @@ fn main(){
             let mut library=library::Library::open(&root).map_err(std::io::Error::other)?;
             if let Some(path)=import{library.store.import_path(&path).map_err(std::io::Error::other)?;}
             let portable_root=portable_root.map(|path|path.canonicalize()).transpose()?;
-            let mut window=tauri::WebviewWindowBuilder::from_config(app,&app.config().app.windows[0])?;
+            let session=window_session::WindowSession::new(&root);
+            let mut window=tauri::WebviewWindowBuilder::from_config(app,&app.config().app.windows[0])?.visible(false).background_color(session.background());
+            app.manage(session);
             if let Some(root)=&portable_root{window=window.data_directory(root.join("webview"));}
             let updates=updates::Updates::new(&root,&app.path().app_local_data_dir()?,&std::env::current_exe()?,portable_root.is_some(),updates_disabled).map_err(std::io::Error::other)?;
             app.manage(AppState{updates,portable_root,jobs:jobs::Jobs::default(),library:Mutex::new(library),smoke});
-            window.build()?;Ok(())
+            let window=window.build()?;app.state::<window_session::WindowSession>().restore(&window);
+            // A broken frontend must not leave an invisible process indefinitely.
+            let fallback=window.clone();std::thread::spawn(move||{std::thread::sleep(std::time::Duration::from_secs(3));if let Some(state)=fallback.try_state::<window_session::WindowSession>(){state.show(&fallback);}});
+            Ok(())
         })
-        .on_window_event(|window,event|{if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();if let Some(web)=window.app_handle().get_webview_window("main"){let _=web.eval("window.notenticaRequestClose && window.notenticaRequestClose()");}}})
-        .invoke_handler(tauri::generate_handler![update_status,update_check,update_skip,update_download,update_install,prepare_purge,confirm_purge,cancel_purge,start_html_export,next_html_export,append_html_export,finish_html_export,cancel_html_export,library_status,set_automatic_backups,automatic_backup,choose_backup_directory,relocate_storage,prepare_restore,confirm_restore,cancel_restore,system_appearance,storage_location,pin_note,pin_folder,rename_note,set_deleted,list_revisions,load_revision,restore_revision,unindexed_notes,index_text,list_notes,search_notes,load_note,save_note,new_note,list_folders,create_folder,rename_folder,delete_empty_folder,move_note,start_import,import_status,cancel_import,backup,load_external_image,close_window,smoke_enabled,smoke_report])
-        .run(tauri::generate_context!()).expect("Не удалось запустить прототип Notentica");
+        .on_window_event(|window,event|{if let Some(web)=window.app_handle().get_webview_window("main"){
+            if let Some(state)=window.app_handle().try_state::<window_session::WindowSession>(){state.event(&web,event);}
+            if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();
+                // A minimized WebView can suspend JavaScript, including the save-before-close handler.
+                if web.is_minimized().unwrap_or(false){let _=web.unminimize();}
+                let _=web.eval("window.notenticaRequestClose ? window.notenticaRequestClose() : window.__TAURI__.core.invoke('close_window')");}
+        }})
+        .invoke_handler(tauri::generate_handler![app_info,open_project_page,window_zoom,window_ready,window_appearance,update_status,update_check,update_skip,update_download,update_install,prepare_purge,confirm_purge,cancel_purge,start_html_export,next_html_export,append_html_export,finish_html_export,cancel_html_export,library_status,set_automatic_backups,automatic_backup,choose_backup_directory,relocate_storage,prepare_restore,confirm_restore,cancel_restore,system_appearance,storage_location,pin_note,pin_folder,rename_note,set_deleted,list_revisions,load_revision,restore_revision,unindexed_notes,index_text,list_notes,search_notes,load_note,save_note,new_note,list_folders,create_folder,rename_folder,delete_empty_folder,move_note,start_import,import_status,cancel_import,backup,load_external_image,close_window,smoke_enabled,smoke_report])
+        .build(tauri::generate_context!()).expect("Не удалось запустить Notentica")
+        .run(|app,event|{if matches!(event,tauri::RunEvent::Exit){window_session::save(app);}});
+}
+
+#[cfg(test)]mod zoom_tests{
+ #[test]fn validates_zoom(){for value in [75.0,100.0,125.0,200.0]{assert_eq!(super::zoom_factor(value).unwrap(),value/100.0);}for value in [0.0,74.9,200.1,f64::NAN,f64::INFINITY]{assert!(super::zoom_factor(value).is_err());}}
 }

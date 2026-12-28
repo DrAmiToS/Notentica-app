@@ -1,3 +1,4 @@
+import {createSearchFocus} from './search-focus.js';
 import {createSession} from './session.js';
 import {exportHtml} from './export-html.js';
 import {createProgress,Cancelled} from './progress.js';
@@ -9,6 +10,7 @@ import {createSourceDialog} from './source-dialog.js';
 import {installTooltips} from './tooltips.js';
 import {createHistoryPreview} from './history-preview.js';
 import {icon,setIcon,decorateIcons} from './icons.js';
+import {createInterfaceZoom} from './interface-zoom.js';
 import {createAppearance} from './appearance.js';
 import {createContextMenu} from './context-menu.js';
 import {HtmlEditor,sanitize} from './tiny-editor.js';
@@ -16,10 +18,10 @@ import {runEditorChecks} from './smoke.js';
 const invoke=(command,args={})=>window.__TAURI__.core.invoke(command,args);
 const $=id=>document.getElementById(id);
 const showPreview=createHistoryPreview($('version-preview'));
-decorateIcons();installTooltips();const menu=createContextMenu();let appearance,readability,moveTarget=null,renameTarget=null;
+decorateIcons();installTooltips();const menu=createContextMenu();let searchFocus,appearance,readability,moveTarget=null,renameTarget=null;
 const progress=createProgress();
 function setBusy(value){busy=value;document.querySelector('main').inert=value;document.querySelectorAll('dialog:not(#operation-dialog)').forEach(d=>d.inert=value);document.querySelector('main').setAttribute('aria-busy',String(value));}
-let session,updates;
+let session,updates,starting=true;
 let current=null,rows=[],folders=[],activeFolder=null,timer,queue=Promise.resolve(),busy=false,folderEditing=null,openTabs=[],scrollPositions=new Map(),editorSessions=new Map(),historySelection=undefined,previewRequest=0; 
 function error(value){
     const message=value?(value.message||String(value)):'';
@@ -129,7 +131,7 @@ function renderNoteList(){
             const heading=document.createElement('span');heading.className='note-name';
             const name=document.createElement('span');name.className='note-title';heading.append(name);
             b.append(heading,document.createElement('small'));
-            b.onclick=()=>runAction(()=>openNote(row.id));
+            b.onclick=()=>{const term=$('search').value.trim();return runAction(async()=>{await openNote(row.id);if(term&&term===$('search').value.trim())await searchFocus.reveal(term);});};
         }
         b.classList.toggle('active',current?.id===row.id);b.setAttribute('aria-pressed',String(current?.id===row.id));
         const title=row.title||'Без названия',name=b.querySelector('.note-title');
@@ -162,10 +164,12 @@ async function runAction(operation){
     finally{setBusy(false);render();}
 }
 function clearCurrent(){
+    searchFocus?.reset();
     rememberSession();current=null;$('title').value='';editor.setHtml('');
     $('status').textContent=activeFolder===null?'Создайте заметку или импортируйте архив':'Создайте заметку в этой папке';
 }
 async function openNote(id){
+    searchFocus?.reset();
     const note=await invoke('load_note',{id});
     if(current?.id===id&&current.version===note.version)return;
     rememberSession();
@@ -250,9 +254,19 @@ $('settings').onclick=async()=>{
     try{await dataSettings.refresh();}catch(e){$('settings-error').textContent=String(e);}
 };
 $('settings-close').onclick=()=>$('settings-dialog').close();
+let infoLoaded=false;
+async function loadInfo(){
+ if(infoLoaded)return;
+ try{const info=await invoke('app_info');$('info-name').textContent=info.name;$('info-version').textContent='Версия '+info.version;infoLoaded=true;}
+ catch(e){$('info-version').textContent='Не удалось прочитать версию';$('info-error').textContent=e.message||String(e);}
+}
+function openProject(event){event.preventDefault();if(event.type==='auxclick'&&event.button!==1)return;invoke('open_project_page',{page:event.currentTarget.id==='info-issues'?'issues':'repository'}).catch(e=>{$('info-error').textContent=e.message||String(e);});}
+for(const id of ['info-github','info-issues']){$(id).onclick=openProject;$(id).onauxclick=openProject;}
+
 document.querySelectorAll('[data-settings-page]').forEach(button=>button.onclick=()=>{
     const page=button.dataset.settingsPage;document.querySelectorAll('[data-settings-page]').forEach(b=>{b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));});
-    $('appearance-settings').hidden=page!=='appearance';$('data-settings').hidden=page!=='data';
+    $('appearance-settings').hidden=page!=='appearance';$('data-settings').hidden=page!=='data';$('info-settings').hidden=page!=='info';
+    if(page==='info')void loadInfo();
 });
 $('all-notes').onclick=()=>chooseFolder(null);$('trash').onclick=()=>chooseFolder('trash');
 $('delete-note').onclick=()=>{if(current)deleteNote(current.id);};
@@ -285,7 +299,7 @@ $('insert-table').onclick=()=>editor.insertHtml('<table><tr><th>Название
 $('insert-link').onclick=()=>{$('link-url').value='';$('link-error').textContent='';$('link-dialog').showModal();$('link-url').focus();};
 $('link-cancel').onclick=()=>$('link-dialog').close();
 $('link-form').onsubmit=e=>{e.preventDefault();try{const url=new URL($('link-url').value);if(!['https:','http:','mailto:'].includes(url.protocol))throw Error('Разрешены ссылки https, http и mailto.');editor.command('createLink',url.href);$('link-dialog').close();}catch(e){$('link-error').textContent=e.message;}};
-$('title').addEventListener('input',markDirty);$('search').addEventListener('input',render);
+$('title').addEventListener('input',markDirty);$('search').addEventListener('input',()=>{searchFocus?.clear();render();});
 $('save').onclick=()=>flush().catch(()=>{});
 $('new').onclick=()=>runAction(async()=>{
     const id=await invoke('new_note',{folderId:activeFolder});await refresh();await openNote(id);
@@ -420,12 +434,16 @@ $('html-paste').onclick=()=>runAction(()=>sourceDialog.open('insert'));
 $('html-edit').onclick=()=>runAction(()=>sourceDialog.open('edit'));
 document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();flush().catch(()=>{});}});
 window.notenticaRequestClose=async()=>{
+    if(starting){await invoke('close_window');return;}
     if(busy){$('status').textContent='Дождитесь завершения текущего действия';return;}
     try{await flush();session.flush();await invoke('close_window');}catch(e){error(e);}
 };
 async function start(){
     setBusy(true);
-    await editor.init();readability=createReadability(editor,{getNote:()=>current,runAction,save:flush});appearance=createAppearance(invoke,editor);appearance.apply();await appearance.refresh(true);
+    const initialAppearance=invoke('system_appearance').catch(()=>({dark:null,accent:null}));
+    await editor.init();
+    searchFocus=createSearchFocus(editor);
+    createInterfaceZoom(invoke,editor);readability=createReadability(editor,{getNote:()=>current,runAction,save:flush});appearance=createAppearance(invoke,editor,await initialAppearance);appearance.apply();
     session=createSession(()=>{rememberScroll();return {tabs:openTabs,active:current?.id||null,folder:activeFolder,search:$('search').value,scroll:[...scrollPositions].filter(([id])=>openTabs.includes(id))};});
     const saved=session.connect(await invoke('storage_location',{session:true}));
     editor.doc.addEventListener('scroll',()=>session.schedule(),true);window.addEventListener('beforeunload',()=>session.flush());
@@ -435,7 +453,7 @@ async function start(){
         activeFolder=saved.folder==='trash'||folders.some(f=>f.id===saved.folder)?saved.folder:null;$('search').value=saved.search;
         const id=openTabs.includes(saved.active)?saved.active:openTabs[0];if(id)await openNote(id);else clearCurrent();
     }else if(rows.length)await openNote(rows[0].id);else clearCurrent();
-    session.activate();setBusy(false);render();
+    session.activate();setBusy(false);render();starting=false;window.notenticaStartup?.finish();
     editor.doc.addEventListener('pointerdown',updates.activity,true);editor.doc.addEventListener('keydown',updates.activity,true);editor.doc.addEventListener('wheel',updates.activity,{capture:true,passive:true});
     dataSettings.automatic().finally(()=>updates.start());
     if(await invoke('smoke_enabled')){
@@ -443,6 +461,6 @@ async function start(){
         report.storageNotes=rows.length;await invoke('smoke_report',{report});
     }
 }
-start().catch(async e=>{error(e);try{if(await invoke('smoke_enabled'))await invoke('smoke_report',{report:{passed:false,error:String(e)}});}catch(_){}});
+start().catch(async e=>{window.notenticaStartup?.fail(e);error(e);try{if(await invoke('smoke_enabled'))await invoke('smoke_report',{report:{passed:false,error:String(e)}});}catch(_){}});
 
 export {editor};

@@ -102,6 +102,8 @@ jobs:
           NOTENTICA_CHROMIUM=$(node -e "console.log(require('./node_modules/playwright').chromium.executablePath())") node tests/data-browser.cjs
           NOTENTICA_CHROMIUM=$(node -e "console.log(require('./node_modules/playwright').chromium.executablePath())") node tests/updates-browser.cjs
           NOTENTICA_CHROMIUM=$(node -e "console.log(require('./node_modules/playwright').chromium.executablePath())") node tests/editor-tools-browser.cjs
+          export NOTENTICA_CHROMIUM=$(node -e "console.log(require('./node_modules/playwright').chromium.executablePath())")
+          for test in blocks code-presentation search-focus zoom startup; do node "tests/$test-browser.cjs"; done
       - name: Collect exact dependencies and notices
         shell: bash
         run: python tools/collect_licenses.py

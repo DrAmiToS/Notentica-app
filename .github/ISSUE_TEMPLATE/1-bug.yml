@@ -1,0 +1,38 @@
+name: Сообщить о проблеме
+description: Что-то работает неправильно или мешает пользоваться заметками.
+body:
+  - type: markdown
+    attributes:
+      value: "Обращение будет публичным. Не прикладывайте базу, резервные копии, пароли и личные заметки. Для примера используйте вымышленный текст."
+  - type: input
+    id: version
+    attributes:
+      label: Версия Notentica
+      description: Указана в Настройки → Инфо.
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Операционная система и способ установки
+      placeholder: Например, Windows 11 portable или Ubuntu 24.04 DEB
+    validations:
+      required: true
+  - type: textarea
+    id: problem
+    attributes:
+      label: Что произошло и что ожидалось?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Как повторить проблему?
+      description: Опишите действия по порядку. Если повторить не получается, укажите это.
+    validations:
+      required: true
+  - type: textarea
+    id: attachments
+    attributes:
+      label: Дополнительные сведения
+      description: Можно добавить скриншот без личных данных или точный текст ошибки.

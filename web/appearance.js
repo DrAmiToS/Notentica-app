@@ -1,6 +1,6 @@
 const key='notentica-appearance-v1';
-export function createAppearance(invoke,editor){
- let prefs={theme:'system',accent:'system',resources:true,codeLimit:false,codeLines:20},system={dark:null,accent:null},pending=null,lastRead=0;
+export function createAppearance(invoke,editor,initialSystem=null){
+ let prefs={theme:'system',accent:'system',resources:true,codeLimit:false,codeLines:20},system=initialSystem||{dark:null,accent:null},pending=null,lastRead=initialSystem?Date.now():0,lastDark=null;
  try{const saved=JSON.parse(localStorage.getItem(key));if(['system','light','dark'].includes(saved?.theme))prefs.theme=saved.theme;if(['system','blue'].includes(saved?.accent))prefs.accent=saved.accent;if(typeof saved?.resources==='boolean')prefs.resources=saved.resources;if(typeof saved?.codeLimit==='boolean')prefs.codeLimit=saved.codeLimit;if(Number.isSafeInteger(saved?.codeLines)&&saved.codeLines>=1)prefs.codeLines=saved.codeLines;}catch(_){}
  const media=matchMedia('(prefers-color-scheme: dark)');
  const mix=(a,b,t)=>a.map((v,i)=>Math.round(v*(1-t)+b[i]*t));
@@ -19,6 +19,8 @@ export function createAppearance(invoke,editor){
   document.getElementById('code-limit').checked=prefs.codeLimit;document.getElementById('code-lines').value=prefs.codeLines;
   for(const id of ['code-lines','code-lines-minus','code-lines-plus'])document.getElementById(id).disabled=!prefs.codeLimit;
   document.getElementById('code-lines-minus').disabled=!prefs.codeLimit||prefs.codeLines===1;
+  document.documentElement.dataset.startupTheme=dark?'dark':'light';
+  if(lastDark!==dark){lastDark=dark;Promise.resolve().then(()=>invoke('window_appearance',{dark})).catch(()=>{});}
   document.body.classList.toggle('dark',dark);editor.setTheme(dark?'dark':'light',rgb(ink));window.dispatchEvent(new Event('notentica:appearance'));
   document.getElementById('resources').hidden=!prefs.resources;
   document.getElementById('theme-choice').value=prefs.theme;document.getElementById('accent-choice').value=prefs.accent;document.getElementById('resource-choice').checked=prefs.resources;

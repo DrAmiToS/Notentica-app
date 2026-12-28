@@ -24,7 +24,7 @@ pub fn read()->Appearance {
         let reply=bus.call_sync(Some("org.freedesktop.portal.Desktop"),"/org/freedesktop/portal/desktop","org.freedesktop.portal.Settings","Read",Some(&("org.freedesktop.appearance",key).to_variant()),None,gio::DBusCallFlags::NO_AUTO_START,400,gio::Cancellable::NONE).ok()?;
         let mut value=reply.try_child_value(0)?;
         // Read on older portals wraps the value twice. No string parsing.
-        for _ in 0..3{if let Some(inner)=value.as_variant(){value=inner}else{break}}
+        for _ in 0..3{if !value.is_type(gio::glib::VariantTy::VARIANT){break}if let Some(inner)=value.as_variant(){value=inner}else{break}}
         Some(value)
     };
     let dark=read("color-scheme").and_then(|v|v.get::<u32>()).and_then(|v|match v{1=>Some(true),2=>Some(false),_=>None});

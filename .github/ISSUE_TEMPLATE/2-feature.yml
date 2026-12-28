@@ -1,0 +1,21 @@
+name: Предложить улучшение
+description: Новая возможность или улучшение существующей функции.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Какую задачу вы хотите решить?
+      description: Расскажите, чего не хватает при работе с заметками.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Как это могло бы работать?
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Примеры и дополнительные сведения
+      description: Обращение будет публичным. Не добавляйте личные заметки и другие конфиденциальные данные.

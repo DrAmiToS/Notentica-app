@@ -1,5 +1,8 @@
+import {stripSearchDisclosure} from './search-focus.js';
+import {installSyntax,installCodeControls} from './code-presentation.js';
 import {readLocalImages} from './local-images.js';
 import {icon} from './icons.js';
+import {installBlockEditing,decorateChecklists} from './block-editing.js';
 import {HtmlEditor as LegacyEditor,sanitize,codeText,frameStyle} from './editor.js';
 export {sanitize,codeText} from './editor.js';
 
@@ -13,12 +16,15 @@ export class HtmlEditor extends LegacyEditor {
             content_security_policy:"default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
             plugins:'lists advlist link image table code searchreplace visualblocks charmap',menubar:false,
             toolbar:'undo redo | blocks | bold italic underline | ntLists ntParagraph | ntInsert | ntAppearance | ntTools ntSave',
-            block_formats:'Paragraph=p;Heading 1=h1;Heading 2=h2;Heading 3=h3;Heading 4=h4;Heading 5=h5;Heading 6=h6;Blockquote=blockquote;Preformatted=pre',
+            block_formats:'Абзац=p;Заголовок 1=h1;Заголовок 2=h2;Заголовок 3=h3;Цитата=blockquote;Блок кода=pre',
             font_family_formats:'Системный=system-ui,sans-serif;Arial=Arial,Helvetica,sans-serif;Verdana=Verdana,Geneva,sans-serif;Georgia=Georgia,serif;Times New Roman=Times New Roman,Liberation Serif,serif;Моноширинный=Consolas,Liberation Mono,monospace',
             file_picker_types:'image',file_picker_callback:(callback)=>this.pickImage(callback),
             toolbar_mode:'sliding',resize:false,statusbar:false,promotion:false,branding:false,
             automatic_uploads:false,image_uploadtab:false,paste_data_images:true,images_upload_handler:()=>Promise.reject('Загрузка на сервер отключена.'),
             convert_urls:false,entity_encoding:'raw',browser_spellcheck:false,contextmenu:'link image table',
+            // PRE already defines the editing boundary. Inline CODE caret guards
+            // inject invisible characters that otherwise leak into copied commands.
+            inline_boundaries_selector:'a[href],code:not(pre code),span.mce-annotation',
             extended_valid_elements:'a[href|target|rel|id|name|title|class|style|aria-label]',
             setup:ed=>{
                 this.tiny=ed;
@@ -34,7 +40,7 @@ export class HtmlEditor extends LegacyEditor {
                 }});
                 // Reuse native menus (including list styles and color palettes).
                 for(const [name,tooltip,iconName,items] of [
-                    ['ntLists','Списки','unordered-list','bullist numlist'],
+                    ['ntLists','Списки','unordered-list','bullist numlist | ntChecklist'],
                     ['ntParagraph','Абзац','align-left','align | ntIndent ntOutdent | ntQuote'],
                     ['ntInsert','Вставка','plus','link image inserttable | ntCode ntHtml'],
                     ['ntAppearance','Оформление текста','typography','fontfamily | forecolor backcolor | removeformat'],
@@ -47,6 +53,7 @@ export class HtmlEditor extends LegacyEditor {
                 ])ed.ui.registry.addMenuItem(name,{text,icon:iconName,onAction:action});
                 ed.on('BeforeSetContent PastePreProcess',event=>{event.content=this.prepare(event.content);});
                 ed.on('PreInit',()=>{
+                    ed.serializer.addAttributeFilter('data-nt-search-open',nodes=>{for(const node of nodes){node.attr('open',null);node.attr('data-nt-search-open',null);}});
                     // Serializer filters strip transient UI from saved HTML.
                     // Temporary previews and UI must never enter either of them.
                     ed.serializer.addNodeFilter('figure,span',nodes=>{
@@ -62,7 +69,7 @@ export class HtmlEditor extends LegacyEditor {
                     const level=event.level;if(!level)return;
                     if(this.restoringLevel){Object.assign(level,structuredClone(this.restoringLevel));return;}
                     const t=document.createElement('template');t.innerHTML=level.type==='fragmented'?level.fragments.join(''):level.content;
-                    t.content.querySelectorAll('[data-nt-ui]').forEach(n=>n.remove());
+                    t.content.querySelectorAll('[data-nt-ui]').forEach(n=>n.remove());stripSearchDisclosure(t.content);
                     for(const box of t.content.querySelectorAll('[data-nt-image]')){
                         const record=this.records.get(box.getAttribute('data-nt-image'));
                         if(!record){box.remove();continue;}
@@ -92,6 +99,8 @@ export class HtmlEditor extends LegacyEditor {
         });
         this.tiny=tiny;tiny.editorUpload.addFilter(()=>false);this.doc=tiny.getDoc();this.body=tiny.getBody();this.frame=tiny.iframeElement;
         this.body.addEventListener('paste',this.handlePaste,true);
+        installBlockEditing(this);
+        this.syntax=installSyntax(this.doc);this.clearCodeControls=installCodeControls(this.doc);
         this.doc.addEventListener('click',e=>{if(e.target.closest('a'))e.preventDefault();},true);
         this.body.addEventListener('mouseup',()=>this.captureRange());this.body.addEventListener('keyup',()=>this.captureRange());
         this.loading=false;
@@ -149,6 +158,8 @@ export class HtmlEditor extends LegacyEditor {
     }
     prepare(html){
         const t=document.createElement('template');t.innerHTML=String(html);this.restoreLocalImageSources(t.content);
+        // Rendering sentinels must not turn into real blank lines on Undo/load.
+        t.content.querySelectorAll('pre br[data-mce-bogus]').forEach(n=>n.remove());
         t.innerHTML=sanitize(t.innerHTML);
         t.content.querySelectorAll('pre br').forEach(n=>n.replaceWith('\n'));
         t.content.querySelectorAll('a[href]:empty:not([id])').forEach(n=>n.id='notentica-reference-'+(crypto.randomUUID?.()||Date.now().toString(36)+'-'+(++LegacyEditor.sequence)));
@@ -156,10 +167,24 @@ export class HtmlEditor extends LegacyEditor {
     }
     decorate(root,base=''){
         if(!root)return;
-        // Buttons are transient; rebuilding listeners also handles restored DOM.
-        root.querySelectorAll('[data-nt-code-button]').forEach(n=>n.remove());
+        // Keep live controls stable while typing: replacing them can move the
+        // caret in PRE. Only restored/cloned controls need their listeners rebuilt.
+        this.codeButtons??=new WeakSet();
+        root.querySelectorAll('[data-nt-code-button]').forEach(n=>{if(!this.codeButtons.has(n))n.remove();});
         super.decorate(root,base);
-        root.querySelectorAll('[data-nt-code-button]').forEach(n=>n.setAttribute('data-mce-bogus','all'));
+        root.querySelectorAll('[data-nt-code-button]').forEach(n=>{n.setAttribute('data-mce-bogus','all');this.codeButtons.add(n);});
+        // Restore the visual final line after setContent/Undo as well. Without a
+        // sentinel the browser places typed text before a trailing newline.
+        for(const pre of root.querySelectorAll('pre')){
+            let tail=(pre.querySelector('code')||pre).lastChild;
+            while(tail?.nodeType===1&&tail.lastChild)tail=tail.lastChild;
+            if(tail?.nodeType===3&&tail.data.endsWith('\n')&&!pre.querySelector('br[data-mce-bogus]')){
+                const br=this.doc.createElement('br');br.setAttribute('data-mce-bogus','1');
+                tail.after(br);
+            }
+        }
+        decorateChecklists(this,root);
+        this.syntax?.schedule();
     }
     placeholder(img,raw,base){
         super.placeholder(img,raw,base);
@@ -170,6 +195,7 @@ export class HtmlEditor extends LegacyEditor {
     setReadOnly(value){
         if(!this.tiny)return;this.readOnly=value;
         const mode=value?'readonly':'design';if(this.tiny.mode.get()!==mode)this.tiny.mode.set(mode);
+        decorateChecklists(this,this.body);
         for(const r of this.records.values())r.embed.disabled=value||r.busy||!r.url;
     }
     setVisible(value){this.tiny.getContainer().hidden=!value;}
@@ -254,5 +280,5 @@ export class HtmlEditor extends LegacyEditor {
         }catch(e){this.status('Не удалось сохранить изображение: '+(e.message||String(e)));if(record.box.isConnected){record.label.textContent='Не удалось сохранить: '+(e.message||String(e));}}
         finally{record.busy=false;if(record.box.isConnected){record.display.disabled=false;record.embed.disabled=this.readOnly;}}
     }
-    destroy(){this.generation++;this.filePicker?.remove();this.tiny?.remove();this.input?.remove();}
+    destroy(){this.syntax?.destroy();this.clearCodeControls?.();this.generation++;this.filePicker?.remove();this.tiny?.remove();this.input?.remove();}
 }

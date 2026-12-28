@@ -1,12 +1,36 @@
 import {HtmlEditor,codeText} from './tiny-editor.js';
+import {createSearchFocus} from './search-focus.js';
 const sleep=()=>new Promise(resolve=>setTimeout(resolve,10));
 export async function runEditorChecks(data){
-    const checks=[];function check(ok,name){checks.push({name,passed:!!ok});if(!ok)throw new Error(name);}
+    const checks=[];let display;function check(ok,name){checks.push({name,passed:!!ok});if(!ok)throw new Error(name);}
     const frame=document.createElement('iframe');frame.setAttribute('sandbox','allow-same-origin allow-scripts');frame.style.cssText='position:fixed;left:-2000px;top:0;width:900px;height:650px';document.body.append(frame);
     let requests=[],copied='',persisted=0,changes=0;
     const editor=new HtmlEditor(frame,{loadImage:async url=>{requests.push(url);return {data_url:data.sampleImage,final_url:url};},copy:async text=>{copied=text;},changed:()=>{changes++;},persist:async()=>{persisted++;}});
     try{
         await editor.init();
+        if(window.__TAURI__?.core){
+            const invoke=window.__TAURI__.core.invoke;
+            const info=await invoke('app_info');check(info.name==='Notentica'&&/^\d+\.\d+\.\d+/.test(info.version),'native application information');
+            const saved=Number(document.documentElement.dataset.interfaceZoom)||100;
+            await invoke('window_zoom',{percent:100});await new Promise(r=>setTimeout(r,150));
+            display={dpr:devicePixelRatio,width:innerWidth,height:innerHeight,screenWidth:screen.width,zooms:[]};
+            try{for(const percent of [125,150,200]){
+                await invoke('window_zoom',{percent});await new Promise(r=>setTimeout(r,150));
+                display.zooms.push({percent,width:innerWidth,dpr:devicePixelRatio});
+                check(Math.abs(innerWidth*percent/100-display.width)<4,'native page zoom '+percent+'%');
+            }}finally{await invoke('window_zoom',{percent:saved});await new Promise(r=>setTimeout(r,150));}
+        }
+
+        editor.setHtml('<pre><code>if [ "$USER" = "root" ]; then\n echo "hello"\nfi</code></pre>');
+        const originalCode=editor.serialize(),undoCount=editor.tiny.undoManager.data.length;
+        if(editor.doc.defaultView.CSS?.highlights&&editor.doc.defaultView.Highlight){
+            const started=Date.now();while(![...editor.doc.defaultView.CSS.highlights.values()].some(h=>h.size)&&Date.now()-started<5000)await sleep();
+            check([...editor.doc.defaultView.CSS.highlights.values()].some(h=>h.size),'native code highlighting paints ranges');
+            check(editor.serialize()===originalCode&&editor.tiny.undoManager.data.length===undoCount,'syntax painting leaves HTML and Undo unchanged');
+        }
+        const codeButton=editor.body.querySelector('[data-nt-code-button]');
+        check(editor.doc.defaultView.getComputedStyle(codeButton).width==='30px','native editor styles and compact copy control');
+
         for(const entry of data.cases){
             editor.setHtml(entry.html);
             if(entry.code!==null){
@@ -58,7 +82,31 @@ export async function runEditorChecks(data){
         editor.tiny.undoManager.redo();check(editor.serialize().includes(data.sampleImage),'redo restores local image after tab restore');
         const localPending=editor.insertLocalImages([localFile]);editor.setHtml('<p>Новая заметка</p>');await localPending;
         check(editor.serialize()==='<p>Новая заметка</p>','late local file cannot alter another note');
-        return {passed:true,engine:navigator.userAgent,checks};
-    }catch(error){return {passed:false,engine:navigator.userAgent,error:error.message,checks};}
+        editor.setHtml('<pre><code>abc</code></pre>');editor.tiny.focus();
+        let code=editor.body.querySelector('code').lastChild;editor.tiny.selection.setCursorLocation(code,code.length);
+        const enter=options=>editor.body.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true,cancelable:true,...options}));
+        enter({ctrlKey:true});editor.command('insertText','def');
+        check(codeText(editor.body.querySelector('pre'))==='abc\ndef','Ctrl+Enter extends code without moving caret');
+        enter();editor.command('insertText','Outside');
+        check(editor.serialize().includes('<p>Outside</p>'),'Enter at code end creates normal paragraph');
+        editor.setHtml('<pre><code>abcdef</code></pre>');editor.tiny.focus();
+        code=editor.body.querySelector('code').lastChild;editor.tiny.selection.setCursorLocation(code,code.data.indexOf('d'));
+        enter();editor.command('insertText','X');
+        check(codeText(editor.body.querySelector('pre'))==='abc\nXdef','Enter in code middle preserves suffix and caret');
+        editor.setHtml('<ul data-notentica-checklist="true"><li>Task</li></ul>');
+        editor.body.querySelector('[data-nt-check]').click();
+        check(editor.serialize().includes('data-notentica-checked="true"')&&!editor.serialize().includes('<button'),'checklist toggle saved without UI');
+        editor.tiny.undoManager.undo();check(!editor.serialize().includes('data-notentica-checked="true"'),'checklist undo');
+        editor.tiny.undoManager.redo();check(editor.body.querySelector('[data-nt-check]').getAttribute('aria-checked')==='true','checklist redo');
+        const search=createSearchFocus(editor),filler='<p>Строка для прокрутки</p>'.repeat(40);
+        editor.setHtml(filler+'<details><summary>Инструкция</summary><p>Точный <b>фрагмент</b></p></details>'+filler);
+        const searchHtml=editor.serialize(),searchUndo=editor.tiny.undoManager.data.length;
+        check(await search.reveal('точный фрагмент'),'native search finds inline text');
+        const found=editor.body.querySelector('details p').getBoundingClientRect(),scroll=editor.doc.scrollingElement;
+        check(scroll.scrollTop>0&&Math.abs(found.top+found.height/2-scroll.clientHeight/2)<5,'native search centers disclosed match');
+        check(editor.serialize()===searchHtml&&editor.tiny.undoManager.data.length===searchUndo,'native search leaves HTML and Undo unchanged');
+        search.reset();check(!editor.body.querySelector('details').open,'temporary disclosure restored');
+        return {passed:true,engine:navigator.userAgent,display,checks};
+    }catch(error){return {passed:false,engine:navigator.userAgent,display,error:error.message,checks};}
     finally{editor.destroy();}
 }

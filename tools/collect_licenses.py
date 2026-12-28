@@ -24,7 +24,7 @@ for package in meta['packages']:
         if source.is_file(): files.add(source)
     for file in files: shutil.copyfile(file,target/file.name)
     records.append({'name':package['name'],'version':package['version'],'license':package.get('license'),'repository':package.get('repository'),'notices':sorted(p.name for p in files)})
-for name in ['tinymce','tinymce-i18n','dompurify','marked','lucide-static']:
+for name in ['tinymce','tinymce-i18n','dompurify','marked','lucide-static','highlight.js']:
     directory = root/'node_modules'/name
     package = json.loads((directory/'package.json').read_text(encoding='utf-8'))
     target = out/'npm'/name; target.mkdir(parents=True, exist_ok=True)
