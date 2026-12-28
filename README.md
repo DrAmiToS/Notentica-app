@@ -1,6 +1,6 @@
 # Notentica — заметки
 
-Приложение для заметок на Windows и Linux: **Rust + Tauri + SQLite**, интерфейс на русском языке. Текущая версия работает офлайн и хранит заметки на устройстве. Кандидат — 0.6.2; публичного пользовательского релиза пока нет.
+Приложение для заметок на Windows и Linux: **Rust + Tauri + SQLite**, интерфейс на русском языке. Текущая версия работает офлайн и хранит заметки на устройстве. Версия 0.6.2 — первый публичный тестовый выпуск.
 
 ## Возможности
 
@@ -14,10 +14,10 @@
 
 ## Скачать и запустить
 
-Пока сборки доступны участникам репозитория в **Actions → Notentica packages → успешный запуск → Artifacts**:
+Готовые сборки доступны на странице [последнего выпуска](https://github.com/DrAmiToS/Notentica-app/releases/latest):
 
-- Windows: `Notentica-windows-x64-setup.exe` или `Notentica-windows-x64-portable.zip`.
-- Linux: `Notentica-linux-x64.deb` (базовая среда — Ubuntu 24.04).
+- Windows: [установщик](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-windows-x64-setup.exe) или [portable ZIP](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-windows-x64-portable.zip).
+- Linux: [DEB-пакет](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-linux-x64.deb) (базовая среда — Ubuntu 24.04; проверен также Debian 13).
 
 Для Windows требуется WebView2 Runtime. В portable он не включён; заметки и настройки по умолчанию находятся в папке `data` рядом с EXE. [Инструкция portable](docs/PORTABLE.md).
 
