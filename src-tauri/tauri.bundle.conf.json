@@ -26,7 +26,11 @@
       }
     },
     "linux": {
-      "deb": {}
+      "deb": {
+        "depends": [
+          "pkexec"
+        ]
+      }
     },
     "license": "GPL-3.0-or-later",
     "licenseFile": "../LICENSE",

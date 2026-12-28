@@ -4,6 +4,7 @@ import hashlib
 from pathlib import Path
 import shutil
 import sys
+import subprocess
 import zipfile
 root = Path(__file__).resolve().parents[1]
 platform = sys.argv[1]
@@ -11,6 +12,10 @@ if platform not in ('windows-x64','linux-x64'): raise SystemExit('Unknown platfo
 suffix = 'nsis/*.exe' if platform=='windows-x64' else 'deb/*.deb'
 files=list((root/'src-tauri/target/release/bundle').glob(suffix))
 if len(files)!=1: raise SystemExit(f'Expected exactly one fresh installer, found {len(files)}')
+if platform=='linux-x64':
+    dependencies=subprocess.check_output(['dpkg-deb','-f',str(files[0]),'Depends'],text=True)
+    if not any(item.strip().split()[0]=='pkexec' for item in dependencies.split(',')):
+        raise SystemExit('DEB must depend on pkexec for authenticated updates')
 out=root/'artifacts/distribution'/platform
 if out.exists(): shutil.rmtree(out)
 out.mkdir(parents=True,exist_ok=True)
