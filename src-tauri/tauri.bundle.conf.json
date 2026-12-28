@@ -6,8 +6,8 @@
       "nsis"
     ],
     "category": "Productivity",
-    "shortDescription": "Локальные заметки без облака",
-    "longDescription": "Notentica — локальный редактор заметок с папками, историей, резервными копиями и импортом выгрузки сервиса.",
+    "shortDescription": "Приложение для заметок",
+    "longDescription": "Notentica — редактор заметок с папками, историей изменений, резервными копиями и импортом выгрузки сервиса.",
     "icon": [
       "../assets/brand/notentica.png",
       "../assets/brand/notentica.ico"
