@@ -56,3 +56,5 @@
 Windows использует системный WebView2, Linux — GTK/WebKitGTK. Для сборки и проверок используются Node.js, Tauri CLI и [Playwright](https://github.com/microsoft/playwright).
 
 Точные версии зафиксированы в lock-файлах. [Уведомления и лицензии компонентов](THIRD_PARTY_NOTICES.md) включаются внутрь пакетов; отдельно скачивать их в Releases не требуется. [Происхождение иконки приложения](assets/brand/README.md).
+
+Владельцу репозитория: [подготовка черновика релиза через Actions](docs/DISTRIBUTION.md#выпуск-через-github). Публикация выполняется вручную после проверки.
