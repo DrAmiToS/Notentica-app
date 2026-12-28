@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod appearance;
+mod links;
 mod images;
 mod store;
 mod library;
@@ -18,18 +19,10 @@ fn zoom_factor(percent:f64)->Result<f64,String>{if percent.is_finite()&&(75.0..=
 #[tauri::command] fn app_info(app:tauri::AppHandle)->serde_json::Value{serde_json::json!({"name":"Notentica","version":app.package_info().version.to_string()})}
 #[tauri::command] fn open_project_page(page:Option<String>)->Result<(),String>{
     let url=match page.as_deref(){None|Some("repository")=>"https://github.com/DrAmiToS/Notentica-app",Some("issues")=>"https://github.com/DrAmiToS/Notentica-app/issues/new/choose",_=>return Err("Неизвестная страница проекта.".into())};
-    #[cfg(target_os="windows")]{
-        use windows::{core::{w,HSTRING},Win32::UI::{Shell::ShellExecuteW,WindowsAndMessaging::SW_SHOWNORMAL}};
-        let result=unsafe{ShellExecuteW(None,w!("open"),&HSTRING::from(url),None,None,SW_SHOWNORMAL)};
-        if (result.0 as isize)<=32{return Err("Не удалось открыть браузер. Скопируйте ссылку с помощью контекстного меню.".into());}
-    }
-    #[cfg(target_os="linux")]{
-        let mut child=std::process::Command::new("xdg-open").arg(url).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).spawn().map_err(|e|format!("Не удалось открыть браузер: {e}"))?;
-        std::thread::spawn(move||{let _=child.wait();});
-    }
-    #[cfg(not(any(target_os="windows",target_os="linux")))]{return Err("Откройте ссылку в браузере вручную.".into());}
-    Ok(())
+    links::open(url)
 }
+#[tauri::command] fn open_external_link(url:String)->Result<(),String>{links::open(&url)}
+
 #[tauri::command] fn window_appearance(window:tauri::WebviewWindow,dark:bool){window.state::<window_session::WindowSession>().appearance(&window,dark);}
 async fn access<T:Send+'static>(app:tauri::AppHandle,op:impl FnOnce(&mut library::Library)->Result<T,String>+Send+'static)->Result<T,String>{
     tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();let mut library=state.library.lock().map_err(|_|"Хранилище занято.")?;op(&mut library)}).await.map_err(|_|"Операция с данными не завершена.".to_string())?
@@ -168,7 +161,7 @@ fn main(){
                 if web.is_minimized().unwrap_or(false){let _=web.unminimize();}
                 let _=web.eval("window.notenticaRequestClose ? window.notenticaRequestClose() : window.__TAURI__.core.invoke('close_window')");}
         }})
-        .invoke_handler(tauri::generate_handler![app_info,open_project_page,window_zoom,window_ready,window_appearance,update_status,update_check,update_skip,update_download,update_install,prepare_purge,confirm_purge,cancel_purge,start_html_export,next_html_export,append_html_export,finish_html_export,cancel_html_export,library_status,set_automatic_backups,automatic_backup,choose_backup_directory,relocate_storage,prepare_restore,confirm_restore,cancel_restore,system_appearance,storage_location,pin_note,pin_folder,rename_note,set_deleted,list_revisions,load_revision,restore_revision,unindexed_notes,index_text,list_notes,search_notes,load_note,save_note,new_note,list_folders,create_folder,rename_folder,delete_empty_folder,move_note,start_import,import_status,cancel_import,backup,load_external_image,close_window,smoke_enabled,smoke_report])
+        .invoke_handler(tauri::generate_handler![app_info,open_project_page,open_external_link,window_zoom,window_ready,window_appearance,update_status,update_check,update_skip,update_download,update_install,prepare_purge,confirm_purge,cancel_purge,start_html_export,next_html_export,append_html_export,finish_html_export,cancel_html_export,library_status,set_automatic_backups,automatic_backup,choose_backup_directory,relocate_storage,prepare_restore,confirm_restore,cancel_restore,system_appearance,storage_location,pin_note,pin_folder,rename_note,set_deleted,list_revisions,load_revision,restore_revision,unindexed_notes,index_text,list_notes,search_notes,load_note,save_note,new_note,list_folders,create_folder,rename_folder,delete_empty_folder,move_note,start_import,import_status,cancel_import,backup,load_external_image,close_window,smoke_enabled,smoke_report])
         .build(tauri::generate_context!()).expect("Не удалось запустить Notentica")
         .run(|app,event|{if matches!(event,tauri::RunEvent::Exit){window_session::save(app);}});
 }

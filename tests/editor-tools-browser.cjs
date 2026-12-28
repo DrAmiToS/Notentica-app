@@ -6,7 +6,7 @@ const {chromium}=require('playwright'),assert=require('node:assert/strict'),fs=r
  const button=name=>page.getByRole('button',{name,exact:true}),menu=name=>page.getByRole('menuitem',{name,exact:true});
  const select=()=>page.evaluate(()=>{edit.tiny.selection.select(edit.body.querySelector('p'),true);edit.captureRange();});
  try{
-  const layout=await page.locator('.tox-toolbar__primary').evaluate(n=>({height:n.clientHeight,tops:[...n.querySelectorAll('button')].map(b=>Math.round(b.getBoundingClientRect().top))}));
+  const layout=await page.locator('.tox-toolbar__primary').evaluate(n=>({height:n.clientHeight,tops:[...n.querySelectorAll('button')].map(b=>Math.round(b.getBoundingClientRect().top+b.getBoundingClientRect().height/2))}));
   assert.equal(new Set(layout.tops).size,1);assert(layout.height<50);assert(await button('Сохранить · Ctrl+S').isVisible());
   await select();await button('Оформление текста').click();await menu('Шрифты').hover();await page.getByRole('menuitemcheckbox',{name:'Georgia',exact:true}).click();
   assert((await page.evaluate(()=>edit.serialize())).includes('Georgia'));

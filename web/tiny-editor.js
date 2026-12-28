@@ -1,3 +1,4 @@
+import {externalUrl} from './external-links.js';
 import {stripSearchDisclosure} from './search-focus.js';
 import {installSyntax,installCodeControls} from './code-presentation.js';
 import {readLocalImages} from './local-images.js';
@@ -15,13 +16,14 @@ export class HtmlEditor extends LegacyEditor {
             skin:false,content_css:false,content_style:frameStyle+'.mce-content-body .mce-offscreen-selection{left:-2000000px;max-width:1000000px;position:absolute}body{background:transparent}pre code{background:transparent}.mce-content-body [contenteditable=false]{cursor:default}.mce-item-selected{outline:2px solid #718bad}',
             content_security_policy:"default-src 'none'; img-src data: blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'",
             plugins:'lists advlist link image table code searchreplace visualblocks charmap',menubar:false,
-            toolbar:'undo redo | blocks | bold italic underline | ntLists ntParagraph | ntInsert | ntAppearance | ntTools ntSave',
+            toolbar:'undo redo | blocks | bold italic underline | ntLists ntParagraph | ntInsert | fontsizeinput ntAppearance | ntTools ntSave',
             block_formats:'Абзац=p;Заголовок 1=h1;Заголовок 2=h2;Заголовок 3=h3;Цитата=blockquote;Блок кода=pre',
-            font_family_formats:'Системный=system-ui,sans-serif;Arial=Arial,Helvetica,sans-serif;Verdana=Verdana,Geneva,sans-serif;Georgia=Georgia,serif;Times New Roman=Times New Roman,Liberation Serif,serif;Моноширинный=Consolas,Liberation Mono,monospace',
+            font_family_formats:'Системный=system-ui,sans-serif;Arial=Arial,Helvetica,Liberation Sans,sans-serif;Arial Black=Arial Black,Arial,sans-serif;Comic Sans MS=Comic Sans MS,cursive;Courier New=Courier New,Liberation Mono,monospace;Georgia=Georgia,serif;Helvetica Neue=Helvetica Neue,Helvetica,Arial,Liberation Sans,sans-serif;Helvetica=Helvetica,Arial,Liberation Sans,sans-serif;Impact=Impact,DejaVu Sans Condensed,sans-serif;Lucida Grande=Lucida Grande,Lucida Sans Unicode,sans-serif;Tahoma=Tahoma,Verdana,sans-serif;Times New Roman=Times New Roman,Liberation Serif,serif;Verdana=Verdana,Geneva,sans-serif;Моноширинный=Consolas,Liberation Mono,monospace',
+            font_size_input_default_unit:'px',
             file_picker_types:'image',file_picker_callback:(callback)=>this.pickImage(callback),
             toolbar_mode:'sliding',resize:false,statusbar:false,promotion:false,branding:false,
             automatic_uploads:false,image_uploadtab:false,paste_data_images:true,images_upload_handler:()=>Promise.reject('Загрузка на сервер отключена.'),
-            convert_urls:false,entity_encoding:'raw',browser_spellcheck:false,contextmenu:'link image table',
+            link_context_toolbar:true,convert_urls:false,entity_encoding:'raw',browser_spellcheck:false,contextmenu:'link image table',
             // PRE already defines the editing boundary. Inline CODE caret guards
             // inject invisible characters that otherwise leak into copied commands.
             inline_boundaries_selector:'a[href],code:not(pre code),span.mce-annotation',
@@ -97,11 +99,19 @@ export class HtmlEditor extends LegacyEditor {
                 ed.on('drop',e=>{e.preventDefault();e.stopImmediatePropagation();this.status('Используйте вставку из буфера.');});
             }
         });
+        tiny.getContainer().querySelector('[data-mce-name=fontsizeinput] input')?.setAttribute('aria-label','Размер шрифта');
         this.tiny=tiny;tiny.editorUpload.addFilter(()=>false);this.doc=tiny.getDoc();this.body=tiny.getBody();this.frame=tiny.iframeElement;
         this.body.addEventListener('paste',this.handlePaste,true);
         installBlockEditing(this);
         this.syntax=installSyntax(this.doc);this.clearCodeControls=installCodeControls(this.doc);
         this.doc.addEventListener('click',e=>{if(e.target.closest('a'))e.preventDefault();},true);
+        this.doc.addEventListener('mousedown',e=>{if(e.button===1&&e.target.closest('a[href]'))e.preventDefault();},true);
+        this.doc.addEventListener('auxclick',e=>{
+            const link=e.target.closest('a[href]');if(e.button!==1||!link)return;e.preventDefault();
+            const href=link.getAttribute('href');
+            if(href.startsWith('#')){try{this.doc.getElementById(decodeURIComponent(href.slice(1)))?.scrollIntoView({block:'center'});}catch(_){}return;}
+            Promise.resolve().then(()=>this.openLink(externalUrl(href))).catch(error=>this.imageError(error));
+        },true);
         this.body.addEventListener('mouseup',()=>this.captureRange());this.body.addEventListener('keyup',()=>this.captureRange());
         this.loading=false;
     }

@@ -6,11 +6,12 @@ exports.open=async(browser)=>{
  await page.route('http://notentica.test/**',r=>{const name=new URL(r.request().url()).pathname.slice(1)||'index.html';return r.fulfill({body:fs.readFileSync(path.resolve('dist',name)),contentType:name.endsWith('.js')?'application/javascript':name.endsWith('.css')?'text/css':'text/html'});});
  await page.addInitScript(()=>{
   const notes=[1,2].map(id=>({id,title:'Заметка '+id,folder:'Тест',folder_id:1,html:'<p>Текст для оформления</p><p>Другой абзац</p>',plain:'Текст для оформления Другой абзац',version:'1',deleted:false}));
-  window.testReplaceNotes=values=>notes.splice(0,notes.length,...structuredClone(values));window.testProjectOpens=0;window.testProjectPages=[];window.testZoom=[];window.testZoomFail=false;window.testNotes=()=>structuredClone(notes);
+  window.testReplaceNotes=values=>notes.splice(0,notes.length,...structuredClone(values));window.testExternalLinks=[];window.testLinkFailure=false;window.testProjectOpens=0;window.testProjectPages=[];window.testZoom=[];window.testZoomFail=false;window.testNotes=()=>structuredClone(notes);
   window.__TAURI__={core:{invoke:async(cmd,a={})=>{
    const n=notes.find(n=>n.id===a.id);
    switch(cmd){
     case 'window_zoom':if(window.testZoomFail)throw Error('test zoom failure');window.testZoom.push(a.percent);return;case 'window_ready':window.testZoom.push(a.zoom||100);return;case 'window_appearance':return;
+    case 'open_external_link':if(window.testLinkFailure)throw Error('Нет приложения для открытия ссылки');window.testExternalLinks.push(a.url);return;
     case 'app_info':return {name:'Notentica',version:'9.8.7-test'};case 'open_project_page':window.testProjectOpens++;window.testProjectPages.push(a.page);return;
     case 'system_appearance':return {dark:false,accent:null};case 'storage_location':return '/synthetic/editor-tools';
     case 'library_status':return {directory:'/synthetic/editor-tools',backup_directory:'/synthetic/backups',automatic:true,last_backup:null};

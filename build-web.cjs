@@ -27,6 +27,8 @@ for(const name of ['tinymce.min.js','license.md','notices.txt','icons/default/ic
 for(const skin of ['oxide','oxide-dark'])for(const file of ['skin.min.css','content.min.css'])copyTiny('skins/ui/'+skin+'/'+file);
 for(const name of ['lists','advlist','link','image','table','code','searchreplace','visualblocks','charmap'])copyTiny('plugins/'+name+'/plugin.min.js');
 fs.copyFileSync(path.join(root,'node_modules/tinymce-i18n/langs8/ru.js'),path.join(dist,'tinymce/ru.js'));
+// Supplement labels introduced after the packaged Russian translation.
+fs.appendFileSync(path.join(dist,'tinymce/ru.js'),"\ntinymce.addI18n('ru',{'Decrease font size':'Уменьшить размер шрифта','Increase font size':'Увеличить размер шрифта'});\n");
 for(const name of ['LICENSE.md','NOTICE.md'])fs.copyFileSync(path.join(root,'node_modules/tinymce-i18n',name),path.join(dist,'tinymce/i18n-'+name));
 fs.copyFileSync(path.join(root,'node_modules/dompurify/LICENSE'),path.join(dist,'DOMPurify-LICENSE.txt'));
 console.log('Bundled local TinyMCE 8.12.0, Russian translation and selected open plugins.');

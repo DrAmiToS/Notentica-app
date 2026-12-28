@@ -75,8 +75,8 @@ button{font:12px system-ui;color:#2c507c;background:#fff;border:1px solid #c9d6e
 [data-nt-image]>span{display:block;margin:0 0 7px}[data-nt-image] small{display:block;color:#71819a;margin-top:8px}[data-nt-image] button{margin-right:8px}[data-nt-image] img{display:block;margin:12px 0;max-height:500px;object-fit:contain}
 `;
 export class HtmlEditor{
-    constructor(frame,{loadImage,changed=()=>{},persist=async()=>{},status=()=>{},copy}={}){
-        this.frame=frame;this.loadImage=loadImage;this.changed=changed;this.persist=persist;this.status=status;this.copy=copy||this.copyClipboard.bind(this);this.generation=0;this.records=new Map();this.range=null;
+    constructor(frame,{loadImage,changed=()=>{},persist=async()=>{},status=()=>{},copy,openLink=async()=>{throw Error("Открытие ссылок недоступно.");}}={}){
+        this.frame=frame;this.openLink=openLink;this.loadImage=loadImage;this.changed=changed;this.persist=persist;this.status=status;this.copy=copy||this.copyClipboard.bind(this);this.generation=0;this.records=new Map();this.range=null;
     }
     async init(){
         this.frame.srcdoc=`<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'none'; img-src data:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"><style>${frameStyle}</style></head><body contenteditable="true" spellcheck="false"></body></html>`;

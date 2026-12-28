@@ -1,3 +1,4 @@
+import {installExternalLinks} from './external-links.js';
 import {createSearchFocus} from './search-focus.js';
 import {createSession} from './session.js';
 import {exportHtml} from './export-html.js';
@@ -30,6 +31,7 @@ function error(value){
     for(const name of ['history','settings','move','rename','restore-backup'])if($(name+'-dialog').open)$(name+'-error').textContent=message;
 }
 const editor=new HtmlEditor($('editor'),{
+    openLink:url=>invoke('open_external_link',{url}),
     loadImage:async url=>{
         if(busy)throw new Error('Дождитесь завершения текущего действия.');
         setBusy(true);
@@ -40,6 +42,7 @@ const editor=new HtmlEditor($('editor'),{
     persist:async()=>{if(!current)throw new Error('Сначала создайте или выберите заметку.');markDirty();await flush();},
     status:message=>{$('resources').textContent=message||('Внешних картинок: '+editor.externalCount());}
 });
+installExternalLinks(document,{open:url=>invoke('open_external_link',{url}),onError:e=>editor.imageError(e)});
 function markDirty(){
     updates?.activity();
     if(!current||current.deleted||busy)return;
