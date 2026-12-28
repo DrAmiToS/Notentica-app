@@ -118,6 +118,8 @@ function render(){
 function renderNoteList(){
     const container=$('notes'),scroll=container.scrollTop,visible=visibleRows();
     const existing=new Map([...container.children].map(node=>[Number(node.dataset.noteId),node]));
+    const wanted=new Set(visible.map(row=>row.id));
+    for(const [id,node] of existing)if(!wanted.has(id)){node.remove();existing.delete(id);}
     let cursor=container.firstElementChild;
     for(const row of visible){
         let b=existing.get(row.id);existing.delete(row.id);
@@ -140,7 +142,6 @@ function renderNoteList(){
         if(caption.textContent!==text)caption.textContent=text;
         if(b!==cursor)container.insertBefore(b,cursor);else cursor=cursor.nextElementSibling;
     }
-    for(const node of existing.values())node.remove();
     container.scrollTop=scroll;
     $('previous-notes').hidden=searchOffset===0;$('previous-notes').disabled=searchLoading;
     $('more-notes').hidden=!searchMore;$('more-notes').disabled=searchLoading;

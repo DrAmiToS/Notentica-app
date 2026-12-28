@@ -76,12 +76,14 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   await page.waitForFunction(()=>document.querySelectorAll('#notes [data-note-id]').length===6&&window.test.activeSearch===0);
   assert.equal(await page.evaluate(()=>window.test.maxSearch),1);await page.evaluate(()=>window.test.searchDelay=0);
   await page.click('#notes [data-note-id="20"]');await idle();
-  await page.evaluate(()=>{window.test.searchDelay=400;window.test.keptRow=document.querySelector('#notes [data-note-id="200"]');});
+  await page.evaluate(()=>{window.test.searchDelay=400;window.test.keptRow=document.querySelector('#notes [data-note-id="200"]');window.test.filteredRemoved=[];window.test.filterObserver=new MutationObserver(records=>{for(const r of records)for(const n of r.removedNodes)window.test.filteredRemoved.push(n.dataset.noteId);});window.test.filterObserver.observe(document.querySelector('#notes'),{childList:true});});
   await page.fill('#title','Больше не соответствует поиску');await page.keyboard.press('Control+s');
   await page.waitForFunction(()=>window.test.activeSearch===1);
   assert.equal(await page.locator('#notes [data-note-id]').count(),6);
   await page.waitForFunction(()=>document.querySelectorAll('#notes [data-note-id]').length===5&&window.test.activeSearch===0);
   assert(await page.evaluate(()=>window.test.keptRow===document.querySelector('#notes [data-note-id="200"]')));
+  assert.deepEqual(await page.evaluate(()=>window.test.filteredRemoved),['20']);
+  await page.evaluate(()=>window.test.filterObserver.disconnect());
   await page.fill('#title','Заметка 20');await page.keyboard.press('Control+s');
   await page.waitForFunction(()=>document.querySelectorAll('#notes [data-note-id]').length===6&&window.test.activeSearch===0);
   await page.evaluate(()=>window.test.searchDelay=0);
