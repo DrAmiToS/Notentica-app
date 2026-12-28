@@ -52,7 +52,7 @@ async function request(url,{method='GET',body,binary=false,allow404=false}={}){
 }
 async function releaseFor(c,api){
  for(let page=1;page<=10;page++){
-  const rows=await api(`${c.api}/releases?per_page=100&page=${page}`),found=rows.find(r=>r.tag_name===c.tag)||rows.find(r=>/^untagged-/.test(r.tag_name)&&r.target_commitish===c.sha&&r.body?.includes(c.marker));
+  const rows=await api(`${c.api}/releases?per_page=100&page=${page}`),found=rows.find(r=>r.tag_name===c.tag)||rows.find(r=>/^untagged-/.test(r.tag_name)&&[c.sha,'main'].includes(r.target_commitish)&&r.body?.includes(c.marker));
   if(found)return found;if(rows.length<100)return null;
  }
  throw Error('Слишком много релизов для безопасного поиска.');
@@ -65,7 +65,7 @@ async function tagCommit(c,api){
 }
 function checkDraft(c,r,allowPlaceholder=false){
  if(!r.draft)throw Error(`${c.tag} уже опубликован. Измените версию перед следующим выпуском.`);
- if((r.tag_name!==c.tag&&!(allowPlaceholder&&/^untagged-/.test(r.tag_name)&&r.target_commitish===c.sha))||!r.body?.includes(c.marker))throw Error('Найден чужой или вручную созданный черновик. Автоматически он не изменяется.');
+ if((r.tag_name!==c.tag&&!(allowPlaceholder&&/^untagged-/.test(r.tag_name)&&[c.sha,'main'].includes(r.target_commitish)))||!r.body?.includes(c.marker))throw Error('Найден чужой или вручную созданный черновик. Автоматически он не изменяется.');
 }
 async function preflight(c,api=request){
  const release=await releaseFor(c,api);if(release)checkDraft(c,release,true);
@@ -88,10 +88,13 @@ async function createDraft(c,input,api=request){
  let {release,target}=await preflight(c,api);
  if(!target){await api(`${c.api}/git/refs`,{method:'POST',body:{ref:`refs/tags/${c.tag}`,sha:c.sha}});}
  if(await tagCommit(c,api)!==c.sha)throw Error('Тег не соответствует commit сборки.');
- if(!release){release=await api(`${c.api}/releases`,{method:'POST',body:{tag_name:c.tag,target_commitish:c.sha,name:`Notentica ${c.version} — подготовка`,body:`${c.marker}\n\nЧерновик готовится. Не публикуйте до успешного завершения [workflow](${c.web}/actions/runs/${c.run}).`,draft:true,prerelease:false}});checkDraft(c,release,true);}
+ if(!release){release=await api(`${c.api}/releases`,{method:'POST',body:{tag_name:c.tag,target_commitish:'main',name:`Notentica ${c.version} — подготовка`,body:`${c.marker}\n\nЧерновик готовится. Не публикуйте до успешного завершения [workflow](${c.web}/actions/runs/${c.run}).`,draft:true,prerelease:false}});checkDraft(c,release,true);}
+ // The tag is already created and checked above. target_commitish is only a
+ // fallback for absent tags; use main so release metadata edits do not require
+ // workflow-write permission when reusing an older, already tagged build.
  // GitHub can assign an untagged-* placeholder to a draft. Bind only our own
  // draft to the already verified tag; never move or delete a Git reference.
- if(release.tag_name!==c.tag){checkDraft(c,release,true);release=await api(`${c.api}/releases/${release.id}`,{method:'PATCH',body:{tag_name:c.tag,target_commitish:c.sha}});checkDraft(c,release);}
+ if(release.tag_name!==c.tag){checkDraft(c,release,true);release=await api(`${c.api}/releases/${release.id}`,{method:'PATCH',body:{tag_name:c.tag,target_commitish:'main'}});checkDraft(c,release);}
  const fresh=async()=>{const r=await api(`${c.api}/releases/${release.id}`);checkDraft(c,r);return r;};
  let assets=await api(`${c.api}/releases/${release.id}/assets?per_page=100`);
  if(assets.some(a=>!files.has(a.name))||new Set(assets.map(a=>a.name)).size!==assets.length)throw Error('В черновике есть неожиданные вложения. Они не будут удалены.');
@@ -110,7 +113,7 @@ async function createDraft(c,input,api=request){
  for(const asset of assets){const file=files.get(asset.name);if(!file)throw Error('Неожиданное вложение.');checkAsset(asset,file);}
  if(await tagCommit(c,api)!==c.sha)throw Error('Тег изменился во время подготовки выпуска.');
  await fresh();
- release=await api(`${c.api}/releases/${release.id}`,{method:'PATCH',body:{tag_name:c.tag,target_commitish:c.sha,name:`Notentica ${c.version}`,body}});
+ release=await api(`${c.api}/releases/${release.id}`,{method:'PATCH',body:{tag_name:c.tag,target_commitish:'main',name:`Notentica ${c.version}`,body}});
  checkDraft(c,release);
  return {url:release.html_url,tag:c.tag,sha:c.sha,assets:[...files.keys()]};
 }

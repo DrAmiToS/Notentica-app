@@ -29,7 +29,7 @@ function fixture(t){
   if(p==='/releases'&&method==='POST'){assert.equal(state.target,c.sha);assert.equal(o.body.draft,true);state.release={...o.body,id:1,html_url:`${c.web}/releases/tag/${c.tag}`};return structuredClone(state.release);}
   if(p==='/releases/1/assets'&&method==='GET')return structuredClone(state.assets);
   if(p==='/releases/1'&&method==='GET')return structuredClone(state.release);
-  if(p==='/releases/1'&&method==='PATCH'){assert.equal(o.body.draft,undefined);Object.assign(state.release,o.body);if(!o.body.tag_name)state.release.tag_name='untagged-placeholder';return structuredClone(state.release);}
+  if(p==='/releases/1'&&method==='PATCH'){assert.equal(o.body.draft,undefined);assert.equal(o.body.target_commitish,'main');Object.assign(state.release,o.body);if(!o.body.tag_name)state.release.tag_name='untagged-placeholder';return structuredClone(state.release);}
   throw Error('Unexpected request '+method+' '+p);
  };
  return {c,input,env,root,state,api};
