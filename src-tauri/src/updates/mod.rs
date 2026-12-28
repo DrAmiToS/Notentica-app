@@ -469,7 +469,20 @@ impl Updates {
             .as_mut()
             .ok_or("Блокировка обновления недоступна.")?
             .reserve()?;
-        self.inner.lock().unwrap().phase = "installing";
+        // Persist the attempt before handing control to another process. A killed
+        // helper or interrupted system installation must not cause a restart loop.
+        {
+            let mut i = self.inner.lock().unwrap();
+            let mut state = i.state.clone();
+            if let Some(ready) = &mut state.ready {
+                ready.scheduled = false;
+            }
+            if let Err(e) = self.commit(&mut i, state) {
+                lease.as_mut().unwrap().release();
+                return Err(e);
+            }
+            i.phase = "installing";
+        }
         let result = install::launch(
             &self.root,
             &self.exe,

@@ -50,7 +50,8 @@
 | [DOMPurify](https://github.com/cure53/DOMPurify) | Очистка HTML |
 | [Marked](https://github.com/markedjs/marked) | Markdown |
 | [Lucide](https://github.com/lucide-icons/lucide) | SVG-иконки |
-| [reqwest](https://github.com/seanmonstar/reqwest) / [rustls](https://github.com/rustls/rustls) | Загрузка внешних изображений по запросу |
+| [reqwest](https://github.com/seanmonstar/reqwest) / [rustls](https://github.com/rustls/rustls) | HTTPS для обновлений и загрузки изображений по запросу |
+| [ed25519-dalek](https://github.com/dalek-cryptography/curve25519-dalek/tree/main/ed25519-dalek) | Проверка подписи обновления |
 
 Windows использует системный WebView2, Linux — GTK/WebKitGTK. Для сборки и проверок используются Node.js, Tauri CLI и [Playwright](https://github.com/microsoft/playwright).
 
