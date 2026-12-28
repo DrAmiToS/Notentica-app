@@ -178,3 +178,25 @@ fn cache_cleanup_preserves_unrelated_files() {
     assert!(u.root.join("keep.txt").is_file());
     assert!(u.root.join("helper-unknown").is_dir());
 }
+
+#[test]
+fn installation_failure_survives_restart_and_network_status() {
+    let t = tempfile::tempdir().unwrap();
+    let root = t.path().join("profile");
+    write_json(
+        &root.join("updates/result.json"),
+        &install::Receipt {
+            success: false,
+            error: Some("Installation failed".into()),
+        },
+    )
+    .unwrap();
+    let make = || Updates::new(&root, t.path(), &t.path().join("test.exe"), false, true).unwrap();
+    let u = make();
+    u.inner.lock().unwrap().error = Some("Network failed".into());
+    assert_eq!(u.status().error.as_deref(), Some("Installation failed"));
+    drop(u);
+    let u = make();
+    assert_eq!(u.status().error.as_deref(), Some("Installation failed"));
+    assert!(!root.join("updates/result.json").exists());
+}

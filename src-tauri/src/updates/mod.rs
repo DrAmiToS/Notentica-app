@@ -63,6 +63,7 @@ struct Persistent {
     last_check: u64,
     last_attempt: u64,
     skipped: Option<String>,
+    install_error: Option<String>,
     available: Option<Envelope>,
     ready: Option<Ready>,
 }
@@ -143,6 +144,7 @@ impl Updates {
             if receipt.success && state.ready.is_some() {
                 error=Some("Установщик завершился, но версия не изменилась. Автоматический повтор отключён.".into());
             }
+            state.install_error = error.clone();
             let _ = write_json(&root.join("state.json"), &state);
             let _ = fs::remove_file(root.join("result.json"));
         }
@@ -255,7 +257,7 @@ impl Updates {
             ready: ready.is_some(),
             scheduled: ready.is_some_and(|r| r.scheduled),
             pending_at_startup: ready.is_some_and(|r| r.scheduled && self.pending_at_startup),
-            error: i.error.clone(),
+            error: i.state.install_error.clone().or_else(|| i.error.clone()),
             last_check: i.state.last_check,
         }
     }
@@ -322,6 +324,7 @@ impl Updates {
             return Err("Установка уже началась.".into());
         }
         let mut s = i.state.clone();
+        s.install_error = None;
         s.skipped = Some(expected.into());
         s.ready = None;
         self.commit(&mut i, s)?;
@@ -344,6 +347,10 @@ impl Updates {
             if i.phase != "idle" {
                 return Err("Дождитесь текущей операции обновления.".into());
             }
+            let mut s = i.state.clone();
+            s.install_error = None;
+            self.commit(&mut i, s)?;
+            i.error = None;
             if i.state.ready.is_some() {
                 let mut s = i.state.clone();
                 s.ready.as_mut().unwrap().scheduled = true;
@@ -478,6 +485,7 @@ impl Updates {
             if let Err(e) = &result {
                 i.error = Some(e.clone());
                 let mut s = i.state.clone();
+                s.install_error = Some(e.clone());
                 if let Some(r) = &mut s.ready {
                     r.scheduled = false;
                 }
