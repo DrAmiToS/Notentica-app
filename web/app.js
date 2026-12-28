@@ -205,7 +205,7 @@ async function resetWorkspace(){
     current=null;openTabs=[];editorSessions.clear();scrollPositions.clear();activeFolder=null;$('search').value='';$('title').value='';editor.setHtml('');
     await indexPending();await refresh();if(rows.length)await openNote(rows[0].id);else clearCurrent();session.activate();
 }
-updates=createUpdates({invoke,canInstall:()=>!busy&&![...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='update-dialog'),install:async version=>{
+updates=createUpdates({invoke,canInstall:()=>!busy&&!document.querySelector('.tox-dialog-wrap')&&![...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='update-dialog'),install:async version=>{
     if(busy)throw new Error('Дождитесь завершения текущего действия.');
     menu.close();setBusy(true);
     try{await flush();session?.flush();await invoke('update_install',{version});}
