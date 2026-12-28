@@ -1,5 +1,5 @@
 const {test}=require('node:test'),assert=require('node:assert/strict'),fs=require('node:fs'),os=require('node:os'),path=require('node:path'),crypto=require('node:crypto');
-const {context,createDraft,preflight}=require('../tools/release_draft.cjs');
+const {context,createDraft,preflight,resolveSource}=require('../tools/release_draft.cjs');
 function fixture(t){
  const root=fs.mkdtempSync(path.join(os.tmpdir(),'notentica-draft-'));t.after(()=>fs.rmSync(root,{recursive:true,force:true}));
  fs.mkdirSync(path.join(root,'src-tauri'));const input=path.join(root,'input');fs.mkdirSync(input);
@@ -29,7 +29,7 @@ function fixture(t){
   if(p==='/releases'&&method==='POST'){assert.equal(state.target,c.sha);assert.equal(o.body.draft,true);state.release={...o.body,id:1,html_url:`${c.web}/releases/tag/${c.tag}`};return structuredClone(state.release);}
   if(p==='/releases/1/assets'&&method==='GET')return structuredClone(state.assets);
   if(p==='/releases/1'&&method==='GET')return structuredClone(state.release);
-  if(p==='/releases/1'&&method==='PATCH'){assert.equal(o.body.draft,undefined);Object.assign(state.release,o.body);return structuredClone(state.release);}
+  if(p==='/releases/1'&&method==='PATCH'){assert.equal(o.body.draft,undefined);Object.assign(state.release,o.body);if(!o.body.tag_name)state.release.tag_name='untagged-placeholder';return structuredClone(state.release);}
   throw Error('Unexpected request '+method+' '+p);
  };
  return {c,input,env,root,state,api};
@@ -65,4 +65,27 @@ test('manual publication during upload stops subsequent mutations',async t=>{
 test('existing attachments with another digest are not overwritten',async t=>{
  const f=fixture(t);await createDraft(f.c,f.input,f.api);f.state.assets[0].digest='sha256:'+'0'.repeat(64);const writes=f.state.writes.length;
  await assert.rejects(createDraft(f.c,f.input,f.api),/не перезаписываются/);assert.equal(f.state.writes.length,writes);
+});
+
+test('recovers its own GitHub placeholder without replacing files or moving tags',async t=>{
+ const f=fixture(t);await createDraft(f.c,f.input,f.api);
+ f.state.release.tag_name='untagged-placeholder';const count=f.state.writes.length;
+ await createDraft(f.c,f.input,f.api);
+ assert.equal(f.state.release.tag_name,f.c.tag);assert.equal(f.state.assets.length,4);
+ assert.ok(f.state.writes.slice(count).every(w=>w.method==='PATCH'&&w.body.tag_name===f.c.tag));
+ f.state.release.tag_name='untagged-placeholder';f.state.release.draft=false;
+ await assert.rejects(preflight(f.c,f.api),/уже опубликован/);
+});
+test('reuse validates source, successful package/sign jobs and unexpired artifacts',async t=>{
+ const f=fixture(t),env={...f.env,NOTENTICA_REUSE_RUN:'456',NOTENTICA_DRAFT_REQUESTED:'true'};
+ const run={status:'completed',head_branch:'main',event:'workflow_dispatch',path:'.github/workflows/installers.yml',head_repository:{full_name:f.c.repo},head_sha:f.c.sha};
+ const jobs=['package (ubuntu-24.04, deb, linux-x64)','package (windows-2022, nsis, windows-x64)','sign-update'].map(name=>({name,conclusion:'success'}));
+ const artifacts=['Notentica-linux-x64','Notentica-windows-x64','Notentica-update-metadata'].map(name=>({name,expired:false}));
+ const api=async url=>url.includes('/jobs?')?{jobs}:url.includes('/artifacts?')?{artifacts}:run;
+ assert.deepEqual(await resolveSource(env,api),{sha:f.c.sha,run:'456'});
+ for(const field of ['head_branch','path']){const saved=run[field];run[field]='foreign';await assert.rejects(resolveSource(env,api));run[field]=saved;}
+ run.head_repository.full_name='foreign/repo';await assert.rejects(resolveSource(env,api));run.head_repository.full_name=f.c.repo;
+ jobs[2].conclusion='failure';await assert.rejects(resolveSource(env,api),/sign-update/);jobs[2].conclusion='success';
+ artifacts[0].expired=true;await assert.rejects(resolveSource(env,api),/Артефакт/);
+ await assert.rejects(resolveSource({...env,NOTENTICA_DRAFT_REQUESTED:'false'},api));
 });

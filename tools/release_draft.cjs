@@ -13,7 +13,7 @@ function context(env=process.env,root=path.resolve(__dirname,'..')){
  const notes=fs.readFileSync(path.join(root,'RELEASE.md'),'utf8');
  if(Buffer.byteLength(notes)>128*1024||!notes.split('\n')[0].match(new RegExp('^# Notentica '+version.replaceAll('.','\\.')+'(?:\\s|$)')))throw Error('Обновите заголовок и описание RELEASE.md для выбранной версии.');
  const repo=env.GITHUB_REPOSITORY,sha=env.GITHUB_SHA,tag='v'+version;
- return {root,repo,sha,tag,version,notes,api:`https://api.github.com/repos/${repo}`,web:`https://github.com/${repo}`,run:env.GITHUB_RUN_ID,marker:`<!-- notentica-release-commit: ${sha} -->`};
+ return {root,repo,sha,tag,version,notes,prepRun:env.NOTENTICA_PREPARATION_RUN||env.GITHUB_RUN_ID,api:`https://api.github.com/repos/${repo}`,web:`https://github.com/${repo}`,run:env.GITHUB_RUN_ID,marker:`<!-- notentica-release-commit: ${sha} -->`};
 }
 function packages(c,input){
  const files=new Map();
@@ -52,7 +52,7 @@ async function request(url,{method='GET',body,binary=false,allow404=false}={}){
 }
 async function releaseFor(c,api){
  for(let page=1;page<=10;page++){
-  const rows=await api(`${c.api}/releases?per_page=100&page=${page}`),found=rows.find(r=>r.tag_name===c.tag);
+  const rows=await api(`${c.api}/releases?per_page=100&page=${page}`),found=rows.find(r=>r.tag_name===c.tag)||rows.find(r=>/^untagged-/.test(r.tag_name)&&r.target_commitish===c.sha&&r.body?.includes(c.marker));
   if(found)return found;if(rows.length<100)return null;
  }
  throw Error('Слишком много релизов для безопасного поиска.');
@@ -63,12 +63,12 @@ async function tagCommit(c,api){
  for(let n=0;object.type==='tag'&&n<5;n++)object=(await api(`${c.api}/git/tags/${object.sha}`)).object;
  if(object.type!=='commit')throw Error('Не удалось определить commit тега.');return object.sha;
 }
-function checkDraft(c,r){
+function checkDraft(c,r,allowPlaceholder=false){
  if(!r.draft)throw Error(`${c.tag} уже опубликован. Измените версию перед следующим выпуском.`);
- if(r.tag_name!==c.tag||!r.body?.includes(c.marker))throw Error('Найден чужой или вручную созданный черновик. Автоматически он не изменяется.');
+ if((r.tag_name!==c.tag&&!(allowPlaceholder&&/^untagged-/.test(r.tag_name)&&r.target_commitish===c.sha))||!r.body?.includes(c.marker))throw Error('Найден чужой или вручную созданный черновик. Автоматически он не изменяется.');
 }
 async function preflight(c,api=request){
- const release=await releaseFor(c,api);if(release)checkDraft(c,release);
+ const release=await releaseFor(c,api);if(release)checkDraft(c,release,true);
  const target=await tagCommit(c,api);
  if(target&&target!==c.sha)throw Error(`Тег ${c.tag} уже указывает на другой commit. Он не будет перемещён.`);
  return {release,target};
@@ -77,7 +77,7 @@ function releaseBody(c,files){
  const notes=c.notes.replace(/\]\(([^\s)]+)\)/g,(all,url)=>/^(?:[a-z][a-z\d+.-]*:|#|\/)/i.test(url)?all:`](${c.web}/blob/${c.tag}/${url.replace(/^\.\//,'')})`);
  const deps=JSON.parse(fs.readFileSync(path.join(c.root,'package.json'))).dependencies;
  for(const name of ['tinymce','tinymce-i18n'])if(!/^\d+\.\d+\.\d+$/.test(deps[name]))throw Error(`Не задана точная версия ${name}.`);
- return `${notes.trim()}\n\n### SHA-256\n\n\`\`\`text\n${Object.values(names).map(name=>`${files.get(name).sha}  ${name}`).join('\n')}\n\`\`\`\n\n[Исходники Notentica](${c.web}/tree/${c.tag}) · [TinyMCE ${deps.tinymce}](https://github.com/tinymce/tinymce/tree/${deps.tinymce}) · [Перевод ${deps['tinymce-i18n']}](https://github.com/mklkj/tinymce-i18n/tree/${deps['tinymce-i18n']})\n\n[Сборка и проверки](${c.web}/actions/runs/${c.run}) · Commit: \`${c.sha}\`.\n\n${c.marker}\n`;
+ return `${notes.trim()}\n\n### SHA-256\n\n\`\`\`text\n${Object.values(names).map(name=>`${files.get(name).sha}  ${name}`).join('\n')}\n\`\`\`\n\n[Исходники Notentica](${c.web}/tree/${c.tag}) · [TinyMCE ${deps.tinymce}](https://github.com/tinymce/tinymce/tree/${deps.tinymce}) · [Перевод ${deps['tinymce-i18n']}](https://github.com/mklkj/tinymce-i18n/tree/${deps['tinymce-i18n']})\n\n[Сборка и проверки](${c.web}/actions/runs/${c.run})${c.prepRun!==c.run?` · [Подготовка черновика](${c.web}/actions/runs/${c.prepRun})`:""} · Commit: \`${c.sha}\`.\n\n${c.marker}\n`;
 }
 function checkAsset(asset,file){
  if(asset.state!=='uploaded'||asset.size!==file.size||asset.digest!==`sha256:${file.sha}`)throw Error(`Вложение ${asset.name} отличается от проверенной сборки. Файлы не перезаписываются: используйте прежний черновик либо удалите его вручную перед новой сборкой.`);
@@ -88,7 +88,10 @@ async function createDraft(c,input,api=request){
  let {release,target}=await preflight(c,api);
  if(!target){await api(`${c.api}/git/refs`,{method:'POST',body:{ref:`refs/tags/${c.tag}`,sha:c.sha}});}
  if(await tagCommit(c,api)!==c.sha)throw Error('Тег не соответствует commit сборки.');
- if(!release){release=await api(`${c.api}/releases`,{method:'POST',body:{tag_name:c.tag,target_commitish:c.sha,name:`Notentica ${c.version} — подготовка`,body:`${c.marker}\n\nЧерновик готовится. Не публикуйте до успешного завершения [workflow](${c.web}/actions/runs/${c.run}).`,draft:true,prerelease:false}});checkDraft(c,release);}
+ if(!release){release=await api(`${c.api}/releases`,{method:'POST',body:{tag_name:c.tag,target_commitish:c.sha,name:`Notentica ${c.version} — подготовка`,body:`${c.marker}\n\nЧерновик готовится. Не публикуйте до успешного завершения [workflow](${c.web}/actions/runs/${c.run}).`,draft:true,prerelease:false}});checkDraft(c,release,true);}
+ // GitHub can assign an untagged-* placeholder to a draft. Bind only our own
+ // draft to the already verified tag; never move or delete a Git reference.
+ if(release.tag_name!==c.tag){checkDraft(c,release,true);release=await api(`${c.api}/releases/${release.id}`,{method:'PATCH',body:{tag_name:c.tag,target_commitish:c.sha}});checkDraft(c,release);}
  const fresh=async()=>{const r=await api(`${c.api}/releases/${release.id}`);checkDraft(c,r);return r;};
  let assets=await api(`${c.api}/releases/${release.id}/assets?per_page=100`);
  if(assets.some(a=>!files.has(a.name))||new Set(assets.map(a=>a.name)).size!==assets.length)throw Error('В черновике есть неожиданные вложения. Они не будут удалены.');
@@ -107,16 +110,39 @@ async function createDraft(c,input,api=request){
  for(const asset of assets){const file=files.get(asset.name);if(!file)throw Error('Неожиданное вложение.');checkAsset(asset,file);}
  if(await tagCommit(c,api)!==c.sha)throw Error('Тег изменился во время подготовки выпуска.');
  await fresh();
- release=await api(`${c.api}/releases/${release.id}`,{method:'PATCH',body:{name:`Notentica ${c.version}`,body}});
+ release=await api(`${c.api}/releases/${release.id}`,{method:'PATCH',body:{tag_name:c.tag,target_commitish:c.sha,name:`Notentica ${c.version}`,body}});
  checkDraft(c,release);
  return {url:release.html_url,tag:c.tag,sha:c.sha,assets:[...files.keys()]};
 }
+async function resolveSource(env=process.env,api=request){
+ // The controller runs from main. A reused run must be from this repository's
+ // main branch and must have passed both package jobs and the signing job.
+ if(env.GITHUB_EVENT_NAME!=='workflow_dispatch'||env.GITHUB_REF!=='refs/heads/main')throw Error('Подготовка выпуска разрешена только из main.');
+ const input=env.NOTENTICA_REUSE_RUN||'';
+ if(!input)return {sha:env.GITHUB_SHA,run:env.GITHUB_RUN_ID};
+ if(env.NOTENTICA_DRAFT_REQUESTED!=='true'||! /^[1-9]\d*$/.test(input))throw Error('Укажите числовой ID готовой сборки и включите создание черновика.');
+ const base=`https://api.github.com/repos/${env.GITHUB_REPOSITORY}`;
+ const run=await api(`${base}/actions/runs/${input}`);
+ if(run.status!=='completed'||run.head_branch!=='main'||!['push','workflow_dispatch'].includes(run.event)||run.path!=='.github/workflows/installers.yml'||run.head_repository?.full_name?.toLowerCase()!==env.GITHUB_REPOSITORY.toLowerCase()||! /^[a-f0-9]{40}$/.test(run.head_sha))throw Error('Можно использовать только завершённую сборку этого workflow из main данного репозитория.');
+ const jobs=(await api(`${base}/actions/runs/${input}/jobs?per_page=100&filter=latest`)).jobs;
+ for(const name of ['package (ubuntu-24.04, deb, linux-x64)','package (windows-2022, nsis, windows-x64)','sign-update'])if(!jobs.some(j=>j.name===name&&j.conclusion==='success'))throw Error(`В выбранном запуске не завершён этап ${name}.`);
+ const artifacts=(await api(`${base}/actions/runs/${input}/artifacts?per_page=100`)).artifacts;
+ for(const name of ['Notentica-linux-x64','Notentica-windows-x64','Notentica-update-metadata'])if(artifacts.filter(a=>a.name===name&&!a.expired).length!==1)throw Error(`Артефакт ${name} отсутствует, истёк или неоднозначен.`);
+ return {sha:run.head_sha,run:input};
+}
 if(require.main===module)(async()=>{
- const c=context();
+ if(process.argv[2]==='resolve'){
+  const source=await resolveSource();
+  if(! /^[a-f0-9]{40}$/.test(source.sha)||! /^\d+$/.test(source.run))throw Error('Некорректный источник сборки.');
+  if(process.env.GITHUB_OUTPUT)fs.appendFileSync(process.env.GITHUB_OUTPUT,`sha=${source.sha}\nrun=${source.run}\n`);
+  console.log(JSON.stringify(source));return;
+ }
+ const env={...process.env,GITHUB_SHA:process.env.NOTENTICA_RELEASE_SHA||process.env.GITHUB_SHA,GITHUB_RUN_ID:process.env.NOTENTICA_RELEASE_RUN||process.env.GITHUB_RUN_ID,NOTENTICA_PREPARATION_RUN:process.env.GITHUB_RUN_ID};
+ const c=context(env,path.resolve(process.env.NOTENTICA_RELEASE_SOURCE||path.join(__dirname,'..')));
  if(process.argv[2]==='preflight'){await preflight(c);console.log(`Проверка ${c.tag} пройдена: опубликованные релизы и теги не изменяются.`);return;}
- if(process.argv[2]!=='create')throw Error('Использование: release_draft.cjs preflight | create [каталог файлов]');
+ if(process.argv[2]!=='create')throw Error('Использование: release_draft.cjs resolve | preflight | create [каталог файлов]');
  const result=await createDraft(c,path.resolve(process.argv[3]||'artifacts/release-input'));
  console.log(JSON.stringify(result,null,2));
  if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,`## Черновик ${result.tag} готов\n\n[Открыть черновик](${result.url})\n\nПроверены подпись и четыре файла. Проверьте описание, затем нажмите **Publish release**, оставив **Set as latest release** включённым.\n\nРелиз не опубликован автоматически.\n`);
 })().catch(e=>{console.error(e.message);process.exitCode=1;});
-module.exports={context,packages,preflight,createDraft,releaseBody};
+module.exports={context,packages,preflight,createDraft,releaseBody,resolveSource};
