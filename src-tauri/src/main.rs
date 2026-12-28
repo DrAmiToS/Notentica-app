@@ -104,8 +104,8 @@ async fn access<T:Send+'static>(app:tauri::AppHandle,op:impl FnOnce(&mut library
         if busy!=0{return Err("База занята. Повторите закрытие окна.".into())}Ok(())
     }).await?;app.exit(0);Ok(())
 }
-#[tauri::command] fn update_status(state:State<AppState>)->updates::Status{state.updates.status()}
-#[tauri::command] fn update_check(force:bool,state:State<AppState>){state.updates.check(force);}
+#[tauri::command] async fn update_status(app:tauri::AppHandle)->Result<updates::Status,String>{let u=app.state::<AppState>().updates.clone();tauri::async_runtime::spawn_blocking(move||u.status()).await.map_err(|e|e.to_string())}
+#[tauri::command] async fn update_check(force:bool,app:tauri::AppHandle)->Result<(),String>{let u=app.state::<AppState>().updates.clone();tauri::async_runtime::spawn_blocking(move||u.check(force)).await.map_err(|e|e.to_string())}
 #[tauri::command] async fn update_skip(version:String,app:tauri::AppHandle)->Result<(),String>{let u=app.state::<AppState>().updates.clone();tauri::async_runtime::spawn_blocking(move||u.skip(&version)).await.map_err(|e|e.to_string())?}
 #[tauri::command] async fn update_download(version:String,app:tauri::AppHandle)->Result<(),String>{let u=app.state::<AppState>().updates.clone();tauri::async_runtime::spawn_blocking(move||u.download(&version)).await.map_err(|e|e.to_string())?}
 #[tauri::command] async fn update_install(version:String,app:tauri::AppHandle)->Result<(),String>{

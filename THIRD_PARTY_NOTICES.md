@@ -4,7 +4,7 @@
 
 ## Рабочее приложение Rust / Tauri
 
-Точные версии Rust-зависимостей, включая Tauri, rusqlite/bundled SQLite, reqwest/rustls, image и zip, зафиксированы в src-tauri/Cargo.lock. Инструмент tools/collect_licenses.py собирает их исходные уведомления и перечень лицензий в artifacts/licenses; каталог включается в комплект сборки. Перечень включает также инструменты сборки и зависимости других платформ.
+Точные версии Rust-зависимостей, включая Tauri, rusqlite/bundled SQLite, reqwest/rustls, ed25519-dalek, image и zip, зафиксированы в src-tauri/Cargo.lock. Инструмент tools/collect_licenses.py собирает их исходные уведомления и перечень лицензий в artifacts/licenses; каталог включается в комплект сборки. Перечень включает также инструменты сборки и зависимости других платформ.
 
 Frontend использует локальные пакеты из package-lock.json:
 
@@ -12,7 +12,7 @@ Frontend использует локальные пакеты из package-lock.
 - **tinymce-i18n 26.12.21** — русские языковые файлы на условиях соответствующего TinyMCE; инструменты пакета — MIT. Сохраняются LICENSE.md и NOTICE.md.
 - **DOMPurify 3.5.2** — Apache-2.0 OR MPL-2.0; исходный LICENSE включён.
 - **Marked 18.4.4** — MIT; исходный LICENSE включён.
-- **Lucide static 1.96.0** — ISC, с уведомлениями об исходных иконках; полный текст берётся из LICENSE пакета lucide-static и включается в сборку. Встраиваются 33 SVG, без шрифта и исполняемой библиотеки иконок.
+- **Lucide static 1.96.0** — ISC, с уведомлениями об исходных иконках; полный текст берётся из LICENSE пакета lucide-static и включается в сборку. Встраиваются 34 SVG, без шрифта и исполняемой библиотеки иконок.
 - **Playwright** и **Tauri CLI** используются для проверки/сборки; не являются частью интерфейса приложения.
 
 Linux использует системные GTK3/WebKitGTK. Windows использует отдельно установленный Microsoft WebView2 Runtime. Движки браузера не включены в EXE Notentica; установка WebView2 регулируется условиями Microsoft.

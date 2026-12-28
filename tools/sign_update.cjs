@@ -4,7 +4,7 @@ const root=path.resolve(__dirname,'..');
 const version=JSON.parse(fs.readFileSync(path.join(root,'src-tauri/tauri.conf.json'))).version;
 if(!/^\d+\.\d+\.\d+$/.test(version))throw Error('Stable version required');
 const cargo=fs.readFileSync(path.join(root,'src-tauri/Cargo.toml'),'utf8');
-if(!cargo.includes(`version = "${version}"`))throw Error('Version mismatch');
+if(cargo.match(/^version = "([^\"]+)"$/m)?.[1]!==version)throw Error('Version mismatch');
 const key=crypto.createPrivateKey(process.env.NOTENTICA_UPDATE_SIGNING_KEY||'');
 if(key.asymmetricKeyType!=='ed25519')throw Error('Ed25519 key required');
 const publicKey=crypto.createPublicKey(key).export({format:'jwk'});

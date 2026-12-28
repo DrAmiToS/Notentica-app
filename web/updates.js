@@ -29,6 +29,7 @@ export function createUpdates({invoke,install,canInstall,clock=()=>Date.now()}){
   $('update-close').disabled=working;
   $('update-later').textContent=state.ready?'Обновить позже':'Скачать сейчас, обновить позже';
   $('update-check').disabled=!enabled||state.phase!=='idle'||working;
+  if(!enabled)$('update-check-status').textContent='Автообновление недоступно для этого способа запуска.';
  }
  function watch(){clearTimeout(poll);if(enabled)poll=setTimeout(tick,(state?.phase==='checking'||state?.phase==='downloading'||queued)?700:15000);}
  async function refresh(){state=await invoke('update_status');render();return state;}
@@ -39,7 +40,7 @@ export function createUpdates({invoke,install,canInstall,clock=()=>Date.now()}){
   try{await install(version);}catch(e){localError=String(e?.message||e);}
   finally{applying=false;render();}
  }
- async function tick(){try{await refresh();await applyPending();}catch(_){/* Offline/backend shutdown must not affect editing. */}finally{watch();}}
+ async function tick(){try{await refresh();if(state.phase==='idle'&&state.error&&!state.ready)queued=null;await applyPending();}catch(_){/* Offline/backend shutdown must not affect editing. */}finally{watch();}}
  $('update-open').onclick=()=>{render();dialog.showModal();};
  $('update-close').onclick=()=>dialog.close();dialog.addEventListener('cancel',e=>{if(applying)e.preventDefault();});
  $('update-skip').onclick=async()=>{try{localError=null;queued=null;await invoke('update_skip',{version:state.version});await refresh();dialog.close();}catch(e){localError=String(e);render();}watch();};

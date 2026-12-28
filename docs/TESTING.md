@@ -8,6 +8,7 @@
 |---|---|
 | SQLite, импорт/откат, история, копии, восстановление, перенос, корзина, загрузчик | `cargo test --locked --manifest-path src-tauri/Cargo.toml` |
 | Пагинация, поиск, сеанс, экспорт, отмена импорта, подтверждения и ошибки | `node tests/data-browser.cjs` |
+| Фоновое обновление, пропуск, отложенная установка и безопасные release notes | `node tests/updates-browser.cjs` |
 | Сохранение перед переключением, ошибки записи, тема, изображения и Undo | `node tests/editor-integration.cjs` |
 | Вкладки и сохранение Undo | `node tests/tabs-browser.cjs` |
 | Закрытие вкладок | `node tests/tab-close-browser.cjs` |
