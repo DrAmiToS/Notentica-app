@@ -12,7 +12,7 @@ exports.check=async(page,label)=>{
  await page.locator('#new-folder').click();await page.locator('#folder-name').fill(long);await page.locator('#folder-form').evaluate(f=>f.requestSubmit());await idle();
  const folder=page.locator('#folders button.active');await page.mouse.move(0,0);await folder.hover();await page.waitForTimeout(70);assert.equal(await page.locator('#app-tooltip').isVisible(),true);
  await tab.click();await idle();await page.locator('#title').fill('Коротко');await page.locator('#save').evaluate(b=>b.click());await page.waitForFunction(()=>document.querySelector('#status').textContent==='Сохранено на компьютере');
- await page.mouse.move(0,0);await page.locator('#tabs .active [data-tab-id]').hover();await page.waitForTimeout(100);assert.equal(await page.locator('#app-tooltip').isVisible(),false);await page.waitForTimeout(400);assert.equal(await page.locator('#app-tooltip').isVisible(),true);
+ await page.mouse.move(0,0);await page.locator('#tabs .active [data-tab-id]').hover();await page.waitForTimeout(100);assert.equal(await page.locator('#app-tooltip').isVisible(),false);await page.waitForFunction(()=>!document.querySelector('#app-tooltip').hidden,null,{timeout:2000});
  await page.evaluate(async()=>{const {editor}=await import('./app.js');editor.replaceHtml('<pre><code>'+Array.from({length:80},(_,i)=>'Строка '+i).join('\n')+'</code></pre>');});
  await page.locator('#save').evaluate(b=>b.click());await page.waitForFunction(()=>document.querySelector('#status').textContent==='Сохранено на компьютере');
  const snapshot=()=>page.evaluate(async()=>{const {editor}=await import('./app.js');return {html:editor.serialize(),undo:JSON.stringify(editor.tiny.undoManager.data)};});

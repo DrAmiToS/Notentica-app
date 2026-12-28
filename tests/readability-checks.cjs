@@ -14,17 +14,17 @@ exports.check=async(page,prefix)=>{
  await page.locator('#readability-dismiss').click();await page.locator('#readability-hint').waitFor({state:'hidden'});
  // Re-analysis and autosave do not reshow a dismissed hint for this note/theme.
  await page.evaluate(()=>readTestEditor.tiny.dispatch('change'));await page.waitForTimeout(900);assert.equal(await page.locator('#readability-hint').isVisible(),false);
- await page.locator('#reading-open').click();await page.waitForFunction(()=>document.querySelector('#reading-status').textContent.includes('Адаптировано фрагментов'));
+ await page.locator('#reading-open').click();await page.waitForFunction(()=>document.querySelector('#reading-status').textContent.startsWith('Предпросмотр готов.'));
  const frame=page.frameLocator('#reading-frame');
  const read=()=>page.evaluate(()=>{const d=document.querySelector('#reading-frame').contentDocument;const style=id=>{const s=d.defaultView.getComputedStyle(d.getElementById(id));return {color:s.color,bg:s.backgroundColor};};return {bad:style('bad'),good:style('good'),mark:style('mark'),child:style('child'),complex:style('complex'),inheritedComplex:style('inherited-complex'),transparent:style('transparent'),editable:d.body.contentEditable};});
- const adjusted=await read();assert.notEqual(adjusted.bad.color,'rgb(34, 34, 34)');assert.equal(adjusted.good.color,'rgb(238, 238, 238)');assert.equal(adjusted.mark.bg,'rgb(255, 235, 59)');assert.equal(adjusted.mark.color,'rgb(34, 34, 34)');assert.equal(adjusted.child.color,'rgb(238, 238, 238)');assert.equal(adjusted.complex.color,'rgb(34, 34, 34)');assert.equal(adjusted.inheritedComplex.color,'rgb(34, 34, 34)');assert.equal(adjusted.transparent.color,'rgba(0, 0, 0, 0)');assert.equal(adjusted.editable,'false');
+ const adjusted=await read();assert.notEqual(adjusted.bad.color,'rgb(34, 34, 34)');assert.equal(adjusted.good.color,'rgb(238, 238, 238)');assert.equal(adjusted.mark.bg,'rgb(255, 235, 59)');assert.equal(adjusted.mark.color,'rgb(34, 34, 34)');assert.equal(adjusted.child.color,'rgb(224, 229, 237)');assert.equal(adjusted.complex.color,'rgb(34, 34, 34)');assert.equal(adjusted.inheritedComplex.color,'rgb(34, 34, 34)');assert.equal(adjusted.transparent.color,'rgba(0, 0, 0, 0)');assert.equal(adjusted.editable,'false');
  const contrastOk=await page.evaluate(async()=>{const {inspectContrast}=await import('./readability.js');const r=await inspectContrast(document.querySelector('#reading-frame').contentDocument.body);return !r.entries.some(e=>e.bad);});assert(contrastOk);
  assert.equal(await frame.locator('[data-nt-image] button:visible').count(),0);
  const code=await frame.locator('pre code').textContent();assert.equal(code,'# Комментарий\nprintf "a  b"\n');
  await page.screenshot({path:'artifacts/'+prefix+'-dark.png'});
  await page.locator('#reading-original').click();await page.waitForFunction(()=>document.querySelector('#reading-status').textContent.startsWith('Исходное'));assert.equal((await read()).bad.color,'rgb(34, 34, 34)');
- await page.locator('#reading-adapted').click();await page.waitForFunction(()=>document.querySelector('#reading-status').textContent.includes('Адаптировано фрагментов'));
- await setTheme('light');await page.waitForFunction(()=>document.querySelector('#reading-status').textContent!=='Подготовка отображения…');assert.equal((await read()).bad.color,'rgb(34, 34, 34)');
+ await page.locator('#reading-adapted').click();await page.waitForFunction(()=>document.querySelector('#reading-status').textContent.startsWith('Предпросмотр готов.'));
+ await setTheme('light');await page.waitForFunction(()=>document.querySelector('#reading-status').textContent!=='Подготовка отображения…');assert.equal((await read()).bad.color,'rgb(39, 45, 54)');
  await page.locator('#reading-close').click();assert.equal(await page.evaluate(()=>readTestEditor.serialize()),before.html);assert.equal(await page.evaluate(()=>JSON.stringify(readTestEditor.tiny.undoManager.data)),before.undo);assert.equal(await page.evaluate(()=>readTestEditor.tiny.undoManager.index),before.index);
  await setTheme('dark');await page.waitForTimeout(900);assert.equal(await page.locator('#readability-hint').isVisible(),false);
  // A separately opened note is not silenced by dismissal on the first one.

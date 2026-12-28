@@ -21,7 +21,7 @@
 
 Для Windows требуется WebView2 Runtime. В portable он не включён; заметки и настройки по умолчанию находятся в папке `data` рядом с EXE. [Инструкция portable](docs/PORTABLE.md).
 
-[Копии и экспорт](docs/DATA.md) · [Сборка из исходников](docs/BUILD.md) · [Проверки](docs/TESTING.md) · [Правила выпуска](docs/DISTRIBUTION.md)
+[Начало работы](docs/QUICKSTART.md) · [Описание тестового выпуска](RELEASE.md) · [Копии и экспорт](docs/DATA.md) · [Сборка из исходников](docs/BUILD.md) · [Проверки](docs/TESTING.md) · [Правила выпуска](docs/DISTRIBUTION.md)
 
 Запуск без GPU проверен на Windows 10 LTSC/RDP и Linux с программным рендерингом. Это не гарантия совместимости с любым устройством. Перед обновлением сохраняйте резервную копию; не копируйте отдельно файл открытой SQLite-базы.
 

@@ -12,7 +12,7 @@ exports.check=async(page,prefix)=>{
  assert(await body.locator('ol').count());
  await page.getByRole('button',{name:'Таблица',exact:true}).click();await page.locator('.tox-menu').first().waitFor({state:'visible'});await page.keyboard.press('Escape');
  for(const theme of ['light','dark']){
-  await page.locator('#settings').click();await page.locator('#theme-choice').selectOption(theme);await page.locator('#settings-close').click();
+  await page.locator('#settings').click();await page.locator('[data-settings-page=appearance]').click();await page.locator('#theme-choice').selectOption(theme);await page.locator('#settings-close').click();
   const tab=page.locator('[data-tab-id]').first();await tab.hover();await page.locator('#app-tooltip').waitFor({state:'visible'});
   assert.equal(await tab.getAttribute('title'),null);
   assert.equal(await page.locator('#app-tooltip').textContent(),await tab.getAttribute('data-tooltip'));
