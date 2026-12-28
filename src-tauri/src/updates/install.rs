@@ -215,11 +215,20 @@ fn windows_apply(plan_path: &Path) -> Result<()> {
             let installer = work.join("setup.exe");
             fs::rename(&package, &installer).map_err(io)?;
             let directory = plan.target.parent().ok_or("Нет каталога приложения.")?;
-            let status = Command::new(&installer)
-                .arg("/S")
-                .arg(format!("/D={}", directory.display()))
-                .status()
-                .map_err(io)?;
+            let mut command = Command::new(&installer);
+            command.arg("/S");
+            // NSIS requires an unquoted /D= tail even when the path contains spaces:
+            // https://nsis.sourceforge.io/Docs/Chapter3.html#installerusage
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                command.raw_arg(format!("/D={}", directory.display()));
+            }
+            #[cfg(not(windows))]
+            {
+                command.arg(format!("/D={}", directory.display()));
+            }
+            let status = command.status().map_err(io)?;
             if !status.success() {
                 return Err("Установщик вернул ошибку. Повторите обновление вручную.".into());
             }
