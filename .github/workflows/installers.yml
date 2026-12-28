@@ -2,10 +2,10 @@ name: Notentica packages
 on:
   workflow_dispatch:
   pull_request:
-    paths: ['src-tauri/**', 'web/**', 'tests/**', 'build-web.cjs', 'package*.json', 'tools/**', 'assets/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/PORTABLE.md', '.github/workflows/installers.yml']
+    paths: ['src-tauri/**', 'web/**', 'tests/**', 'build-web.cjs', 'package*.json', 'tools/**', 'assets/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/PORTABLE.md', 'RELEASE.md', '.github/workflows/installers.yml']
   push:
     branches: [main]
-    paths: ['src-tauri/**', 'web/**', 'tests/**', 'build-web.cjs', 'package*.json', 'tools/**', 'assets/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/PORTABLE.md', '.github/workflows/installers.yml']
+    paths: ['src-tauri/**', 'web/**', 'tests/**', 'build-web.cjs', 'package*.json', 'tools/**', 'assets/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/PORTABLE.md', 'RELEASE.md', '.github/workflows/installers.yml']
 permissions:
   contents: read
 jobs:
@@ -53,6 +53,7 @@ jobs:
           mkdir -p artifacts
           npx playwright install --with-deps chromium
           NOTENTICA_CHROMIUM=$(node -e "console.log(require('./node_modules/playwright').chromium.executablePath())") node tests/data-browser.cjs
+          NOTENTICA_CHROMIUM=$(node -e "console.log(require('./node_modules/playwright').chromium.executablePath())") node tests/updates-browser.cjs
       - name: Collect exact dependencies and notices
         shell: bash
         run: python tools/collect_licenses.py
@@ -67,5 +68,30 @@ jobs:
         with:
           name: Notentica-${{ matrix.name }}
           path: artifacts/distribution/${{ matrix.name }}/
+          if-no-files-found: error
+          retention-days: 14
+
+  sign-update:
+    needs: package
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: Notentica-*-x64
+          merge-multiple: true
+          path: artifacts/update-input
+      - name: Sign release metadata
+        env:
+          NOTENTICA_UPDATE_SIGNING_KEY: ${{ secrets.NOTENTICA_UPDATE_SIGNING_KEY }}
+        run: node tools/sign_update.cjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: Notentica-update-metadata
+          path: artifacts/update/Notentica-update.json
           if-no-files-found: error
           retention-days: 14

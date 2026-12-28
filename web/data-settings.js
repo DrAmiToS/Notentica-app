@@ -1,4 +1,4 @@
-export function createDataSettings({invoke,runAction,resetWorkspace,getBusy,setStatus}){
+export function createDataSettings({invoke,runAction,resetWorkspace,getBusy,setStatus,onMaintenance=()=>{}}){
  const $=id=>document.getElementById(id);let restoreTicket=null,maintenance=false;
  async function refresh(){
   const state=await invoke('library_status');$('storage-path').textContent=state.directory;$('backup-path').textContent=state.backup_directory;
@@ -31,7 +31,7 @@ export function createDataSettings({invoke,runAction,resetWorkspace,getBusy,setS
  });
  async function automatic(){
   if(maintenance||getBusy())return;maintenance=true;
-  try{await invoke('automatic_backup');$('backup-warning').hidden=true;}
+  try{const created=await invoke('automatic_backup');$('backup-warning').hidden=true;await onMaintenance(!!created);}
   catch(e){$('backup-warning').textContent='Автоматическая копия не создана: '+String(e);$('backup-warning').hidden=false;}
   finally{maintenance=false;}
  }

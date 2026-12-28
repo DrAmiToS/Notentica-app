@@ -1,6 +1,7 @@
 import {createSession} from './session.js';
 import {exportHtml} from './export-html.js';
 import {createProgress,Cancelled} from './progress.js';
+import {createUpdates} from './updates.js';
 import {createDataSettings} from './data-settings.js';
 import {installTabReordering} from './tabs.js';
 import {createReadability} from './readability.js';
@@ -18,7 +19,7 @@ const showPreview=createHistoryPreview($('version-preview'));
 decorateIcons();installTooltips();const menu=createContextMenu();let appearance,readability,moveTarget=null,renameTarget=null;
 const progress=createProgress();
 function setBusy(value){busy=value;document.querySelector('main').inert=value;document.querySelectorAll('dialog:not(#operation-dialog)').forEach(d=>d.inert=value);document.querySelector('main').setAttribute('aria-busy',String(value));}
-let session;
+let session,updates;
 let current=null,rows=[],folders=[],activeFolder=null,timer,queue=Promise.resolve(),busy=false,folderEditing=null,openTabs=[],scrollPositions=new Map(),editorSessions=new Map(),historySelection=undefined,previewRequest=0; 
 function error(value){
     const message=value?(value.message||String(value)):'';
@@ -38,6 +39,7 @@ const editor=new HtmlEditor($('editor'),{
     status:message=>{$('resources').textContent=message||('Внешних картинок: '+editor.externalCount());}
 });
 function markDirty(){
+    updates?.activity();
     if(!current||current.deleted||busy)return;
     current.changed++;$('status').textContent='Есть несохранённые изменения…';
     clearTimeout(timer);timer=setTimeout(()=>flush().catch(()=>{}),700);
@@ -203,7 +205,13 @@ async function resetWorkspace(){
     current=null;openTabs=[];editorSessions.clear();scrollPositions.clear();activeFolder=null;$('search').value='';$('title').value='';editor.setHtml('');
     await indexPending();await refresh();if(rows.length)await openNote(rows[0].id);else clearCurrent();session.activate();
 }
-const dataSettings=createDataSettings({invoke,runAction,resetWorkspace,getBusy:()=>busy,setStatus:text=>$('status').textContent=text});
+updates=createUpdates({invoke,canInstall:()=>!busy&&![...document.querySelectorAll('dialog[open]')].some(d=>d.id!=='update-dialog'),install:async version=>{
+    if(busy)throw new Error('Дождитесь завершения текущего действия.');
+    menu.close();setBusy(true);
+    try{await flush();session?.flush();await invoke('update_install',{version});}
+    finally{setBusy(false);render();}
+}});
+const dataSettings=createDataSettings({invoke,runAction,resetWorkspace,getBusy:()=>busy,onMaintenance:created=>updates.maintenance(created),setStatus:text=>$('status').textContent=text});
 $('settings').onclick=async()=>{
     if(busy)return;menu.close();error(null);$('settings-dialog').showModal();
     appearance.refresh();
@@ -395,7 +403,9 @@ async function start(){
         activeFolder=saved.folder==='trash'||folders.some(f=>f.id===saved.folder)?saved.folder:null;$('search').value=saved.search;
         const id=openTabs.includes(saved.active)?saved.active:openTabs[0];if(id)await openNote(id);else clearCurrent();
     }else if(rows.length)await openNote(rows[0].id);else clearCurrent();
-    session.activate();setBusy(false);render();dataSettings.automatic();
+    session.activate();setBusy(false);render();
+    editor.doc.addEventListener('pointerdown',updates.activity,true);editor.doc.addEventListener('keydown',updates.activity,true);editor.doc.addEventListener('wheel',updates.activity,{capture:true,passive:true});
+    dataSettings.automatic().finally(()=>updates.start());
     if(await invoke('smoke_enabled')){
         const data=await(await fetch('clipboard-cases.json')).json();const report=await runEditorChecks(data);
         report.storageNotes=rows.length;await invoke('smoke_report',{report});

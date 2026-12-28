@@ -6,10 +6,11 @@ mod library;
 mod export;
 mod jobs;
 mod portable;
+mod updates;
 use std::{path::PathBuf,sync::Mutex};
 use tauri::{Manager,State};
 use tauri_plugin_dialog::DialogExt;
-struct AppState{portable_root:Option<PathBuf>,jobs:jobs::Jobs,library:Mutex<library::Library>,smoke:Option<PathBuf>}
+struct AppState{updates:std::sync::Arc<updates::Updates>,portable_root:Option<PathBuf>,jobs:jobs::Jobs,library:Mutex<library::Library>,smoke:Option<PathBuf>}
 async fn access<T:Send+'static>(app:tauri::AppHandle,op:impl FnOnce(&mut library::Library)->Result<T,String>+Send+'static)->Result<T,String>{
     tauri::async_runtime::spawn_blocking(move||{let state=app.state::<AppState>();let mut library=state.library.lock().map_err(|_|"Хранилище занято.")?;op(&mut library)}).await.map_err(|_|"Операция с данными не завершена.".to_string())?
 }
@@ -103,26 +104,39 @@ async fn access<T:Send+'static>(app:tauri::AppHandle,op:impl FnOnce(&mut library
         if busy!=0{return Err("База занята. Повторите закрытие окна.".into())}Ok(())
     }).await?;app.exit(0);Ok(())
 }
+#[tauri::command] fn update_status(state:State<AppState>)->updates::Status{state.updates.status()}
+#[tauri::command] fn update_check(force:bool,state:State<AppState>){state.updates.check(force);}
+#[tauri::command] async fn update_skip(version:String,app:tauri::AppHandle)->Result<(),String>{let u=app.state::<AppState>().updates.clone();tauri::async_runtime::spawn_blocking(move||u.skip(&version)).await.map_err(|e|e.to_string())?}
+#[tauri::command] async fn update_download(version:String,app:tauri::AppHandle)->Result<(),String>{let u=app.state::<AppState>().updates.clone();tauri::async_runtime::spawn_blocking(move||u.download(&version)).await.map_err(|e|e.to_string())?}
+#[tauri::command] async fn update_install(version:String,app:tauri::AppHandle)->Result<(),String>{
+    if app.state::<AppState>().jobs.running(){return Err("Сначала завершите импорт.".into())}
+    access(app.clone(),|l|{if l.export.is_some(){return Err("Сначала завершите экспорт.".into())}l.snapshot("before-update")?;Ok(())}).await?;
+    let u=app.state::<AppState>().updates.clone();let restart=tauri::async_runtime::spawn_blocking(move||u.install(&version)).await.map_err(|e|e.to_string())??;
+    if restart{app.restart()}else{app.exit(0)};Ok(())
+}
 #[tauri::command] fn smoke_enabled(state:State<AppState>)->bool{state.smoke.is_some()}
 #[tauri::command] fn smoke_report(report:serde_json::Value,state:State<AppState>,app:tauri::AppHandle)->Result<(),String>{let path=state.smoke.as_ref().ok_or("Проверка не включена.")?;std::fs::write(path,serde_json::to_vec_pretty(&report).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;app.exit(if report["passed"]==true{0}else{1});Ok(())}
 fn arg(name:&str)->Option<String>{let args:Vec<_>=std::env::args().collect();args.windows(2).find(|a|a[0]==name).map(|a|a[1].clone())}
 fn main(){
+    if let Some(code)=updates::helper_entry(){std::process::exit(code)}
     let data=arg("--data-dir").map(PathBuf::from);
     let import=arg("--import").map(PathBuf::from);
     let smoke=arg("--smoke-output").map(PathBuf::from);
     tauri::Builder::default().plugin(tauri_plugin_dialog::init())
         .setup(move|app|{
             let portable_root=portable::data_root(&std::env::current_exe()?,data.is_some());
+            let updates_disabled=data.is_some() || smoke.is_some() || cfg!(debug_assertions) || std::env::args().any(|a|a=="--no-updates");
             let root=match data.or_else(||portable_root.clone()){Some(root)=>root,None=>app.path().app_local_data_dir()?};
             let mut library=library::Library::open(&root).map_err(std::io::Error::other)?;
             if let Some(path)=import{library.store.import_path(&path).map_err(std::io::Error::other)?;}
             let portable_root=portable_root.map(|path|path.canonicalize()).transpose()?;
             let mut window=tauri::WebviewWindowBuilder::from_config(app,&app.config().app.windows[0])?;
             if let Some(root)=&portable_root{window=window.data_directory(root.join("webview"));}
-            app.manage(AppState{portable_root,jobs:jobs::Jobs::default(),library:Mutex::new(library),smoke});
+            let updates=updates::Updates::new(&root,&app.path().app_local_data_dir()?,&std::env::current_exe()?,portable_root.is_some(),updates_disabled).map_err(std::io::Error::other)?;
+            app.manage(AppState{updates,portable_root,jobs:jobs::Jobs::default(),library:Mutex::new(library),smoke});
             window.build()?;Ok(())
         })
         .on_window_event(|window,event|{if let tauri::WindowEvent::CloseRequested{api,..}=event{api.prevent_close();if let Some(web)=window.app_handle().get_webview_window("main"){let _=web.eval("window.notenticaRequestClose && window.notenticaRequestClose()");}}})
-        .invoke_handler(tauri::generate_handler![prepare_purge,confirm_purge,cancel_purge,start_html_export,next_html_export,append_html_export,finish_html_export,cancel_html_export,library_status,set_automatic_backups,automatic_backup,choose_backup_directory,relocate_storage,prepare_restore,confirm_restore,cancel_restore,system_appearance,storage_location,pin_note,pin_folder,rename_note,set_deleted,list_revisions,load_revision,restore_revision,unindexed_notes,index_text,list_notes,search_notes,load_note,save_note,new_note,list_folders,create_folder,rename_folder,delete_empty_folder,move_note,start_import,import_status,cancel_import,backup,load_external_image,close_window,smoke_enabled,smoke_report])
+        .invoke_handler(tauri::generate_handler![update_status,update_check,update_skip,update_download,update_install,prepare_purge,confirm_purge,cancel_purge,start_html_export,next_html_export,append_html_export,finish_html_export,cancel_html_export,library_status,set_automatic_backups,automatic_backup,choose_backup_directory,relocate_storage,prepare_restore,confirm_restore,cancel_restore,system_appearance,storage_location,pin_note,pin_folder,rename_note,set_deleted,list_revisions,load_revision,restore_revision,unindexed_notes,index_text,list_notes,search_notes,load_note,save_note,new_note,list_folders,create_folder,rename_folder,delete_empty_folder,move_note,start_import,import_status,cancel_import,backup,load_external_image,close_window,smoke_enabled,smoke_report])
         .run(tauri::generate_context!()).expect("Не удалось запустить прототип Notentica");
 }

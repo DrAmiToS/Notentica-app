@@ -9,7 +9,7 @@ fs.copyFileSync(path.join(root,'assets/brand/notentica.png'),path.join(dist,'bra
 console.log('Frontend built from web/ and pinned DOMPurify.');
 
 const lucide=path.join(root,'node_modules/lucide-static');
-const selected={formatting:'paintbrush',copy:'copy',check:'check',error:'circle-alert',paste:'clipboard-paste',folder:'folder',note:'file-text',all:'grid-2x2',plus:'plus',close:'x',trash:'trash-2',restore:'rotate-ccw',history:'history',pin:'pin',settings:'settings',download:'download',upload:'upload',move:'folder-input',rename:'square-pen',more:'ellipsis',save:'save',code:'code',table:'table',link:'link',bold:'bold',italic:'italic',underline:'underline',heading:'heading-2',list:'list',ordered:'list-ordered',html:'code-xml',sun:'sun',storage:'database'};
+const selected={rocket:'rocket',formatting:'paintbrush',copy:'copy',check:'check',error:'circle-alert',paste:'clipboard-paste',folder:'folder',note:'file-text',all:'grid-2x2',plus:'plus',close:'x',trash:'trash-2',restore:'rotate-ccw',history:'history',pin:'pin',settings:'settings',download:'download',upload:'upload',move:'folder-input',rename:'square-pen',more:'ellipsis',save:'save',code:'code',table:'table',link:'link',bold:'bold',italic:'italic',underline:'underline',heading:'heading-2',list:'list',ordered:'list-ordered',html:'code-xml',sun:'sun',storage:'database'};
 const paths={};
 for(const [key,name] of Object.entries(selected)){
  const svg=fs.readFileSync(path.join(lucide,'icons',name+'.svg'),'utf8');
