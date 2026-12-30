@@ -2,7 +2,7 @@
 
 Русскоязычный редактор заметок для Windows, Linux и собственного веб-сервера. Настольное приложение работает офлайн. Серверная версия поддерживает несколько пользователей. Переносите заметки через ZIP, автоматической синхронизации пока нет.
 
-[Руководство пользователя](docs/USER-GUIDE.md) · [Установка сервера](server/README.md) · [Обновления](docs/UPDATES.md)
+[Руководство пользователя](docs/USER-GUIDE.md) · [Установка веб-версии](server/README.md) · [Обновления](docs/UPDATES.md)
 
 ## Возможности
 
@@ -19,7 +19,6 @@
 
 Готовые сборки доступны на странице [последнего выпуска](https://github.com/DrAmiToS/Notentica-app/releases/latest):
 
-- PHP 8.4+ и HTTPS — [сервер](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-web.zip) или [хостинг с public_html](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-web-shared.zip).
 - Windows: [установщик](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-windows-x64-setup.exe) или [portable ZIP](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-windows-x64-portable.zip).
 - Linux: [DEB-пакет](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-linux-x64.deb) (базовая среда — Ubuntu 24.04; проверен также Debian 13).
 
@@ -28,6 +27,17 @@
 [Начало работы](docs/QUICKSTART.md) · [Описание выпуска](RELEASE.md) · [Копии и экспорт](docs/DATA.md) · [Сборка из исходников](docs/BUILD.md) · [Проверки](docs/TESTING.md) · [Правила выпуска](docs/DISTRIBUTION.md)
 
 Запуск без GPU проверен на Windows 10 LTSC/RDP и Linux с программным рендерингом. Это не гарантия совместимости с любым устройством. Перед обновлением сохраняйте резервную копию; не копируйте отдельно файл открытой SQLite-базы.
+
+## Веб-версия на своём хостинге
+
+Оба архива содержат один и тот же редактор, поддержку SQLite и MySQL, учётные записи, администрирование и резервное копирование. Для выбора архива проверьте, можно ли изменить корневую папку сайта в панели хостинга. В обоих случаях нужны PHP 8.4+ и HTTPS.
+
+| Условия размещения | Скачать | Адрес после установки | Обновление |
+|---|---|---|---|
+| Можно назначить папку `public/` корнем сайта | [Notentica-web.zip](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-web.zip) | `https://notes.example.org/` | Через админку после настройки или вручную |
+| Корень сайта закреплён за `public_html/`, доступна папка уровнем выше | [Notentica-web-shared.zip](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-web-shared.zip) | `https://example.org/notes/` | Вручную |
+
+[Пошаговая установка, первый вход и настройка cron](server/README.md). Закрытый каталог с данными должен находиться за пределами корня сайта. Если хостинг предоставляет доступ только внутрь `public_html/`, установка Shared в такой конфигурации не поддерживается.
 
 ## Структура проекта
 
