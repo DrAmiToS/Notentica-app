@@ -7,7 +7,7 @@
  const dark=theme==='dark'||(theme==='system'&&matchMedia('(prefers-color-scheme: dark)').matches);
  root.dataset.startupTheme=dark?'dark':'light';
  let finished=false,failed=false;
- const invoke=(name,args)=>window.__TAURI__?.core.invoke(name,args);
+ const invoke=(name,args)=>(window.notenticaPlatform||window.__TAURI__?.core)?.invoke(name,args);
  window.notenticaRequestClose=()=>invoke('close_window');
  const slow=setTimeout(()=>{if(!finished&&!failed){const hint=document.getElementById('startup-hint');if(hint)hint.textContent='Первое открытие большой базы может занять больше времени.';}},8000);
  function fail(error){

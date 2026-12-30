@@ -1,6 +1,8 @@
 // Draft-only release automation. Uses the job-scoped GITHUB_TOKEN, never a personal token.
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
 const names={'windows-x64-nsis':'Notentica-windows-x64-setup.exe','windows-x64-portable':'Notentica-windows-x64-portable.zip','linux-x64-deb':'Notentica-linux-x64.deb'};
+const webPackages=['Notentica-web.zip','Notentica-web-shared.zip'];
+const webMetadata='Notentica-web-update.json';
 const metadataName='Notentica-update.json';
 const hash=bytes=>crypto.createHash('sha256').update(bytes).digest('hex');
 function context(env=process.env,root=path.resolve(__dirname,'..')){
@@ -17,9 +19,9 @@ function context(env=process.env,root=path.resolve(__dirname,'..')){
 }
 function packages(c,input){
  const files=new Map();
- for(const name of [...Object.values(names),metadataName]){
+ for(const name of [...Object.values(names),metadataName,...webPackages,webMetadata]){
   const file=path.join(input,name),size=fs.statSync(file).size;
-  if(size<=0||size>(name===metadataName?512*1024:128*1024*1024))throw Error(`Некорректный размер ${name}`);
+  if(size<=0||size>([metadataName,webMetadata].includes(name)?512*1024:128*1024*1024))throw Error(`Некорректный размер ${name}`);
   const bytes=fs.readFileSync(file);files.set(name,{bytes,size,sha:hash(bytes)});
  }
  const envelope=JSON.parse(files.get(metadataName).bytes);
@@ -31,6 +33,16 @@ function packages(c,input){
  for(const [platform,name] of Object.entries(names)){
   const a=manifest.platforms[platform],file=files.get(name);
   if(!a||a.url!==`${c.web}/releases/download/${c.tag}/${name}`||a.size!==file.size||a.sha256!==file.sha)throw Error(`Пакет ${name} не совпадает с подписанным описанием.`);
+ }
+ const server=JSON.parse(files.get(webMetadata).bytes);
+ const serverKey=crypto.createPublicKey({format:'jwk',key:{kty:'OKP',crv:'Ed25519',x:Buffer.from(fs.readFileSync(path.join(c.root,'server/src/update-public-key.txt'),'utf8').trim(),'base64').toString('base64url')}});
+ const raw=Buffer.from(server.payload,'base64');
+ if(key.equals(serverKey)||!crypto.verify(null,raw,serverKey,Buffer.from(server.signature,'base64')))throw Error('Проверьте независимую подпись веб-выпуска.');
+ const m=JSON.parse(raw);
+ if(m.format!=='notentica-web-update'||m.schema!==1||m.php!==80400||m.version!==c.version||m.notes!==c.notes||m.url!==c.web+'/releases/download/'+c.tag+'/'+webPackages[0])throw Error('Описание веб-версии не соответствует выпуску.');
+ for(const [i,name] of webPackages.entries()){
+  const a=i?m.shared:m,file=files.get(name);
+  if(a?.size!==file.size||a.sha256!==file.sha)throw Error('Веб-пакет не совпадает с подписанным описанием: '+name);
  }
  return files;
 }
@@ -77,7 +89,7 @@ function releaseBody(c,files){
  const notes=c.notes.replace(/\]\(([^\s)]+)\)/g,(all,url)=>/^(?:[a-z][a-z\d+.-]*:|#|\/)/i.test(url)?all:`](${c.web}/blob/${c.tag}/${url.replace(/^\.\//,'')})`);
  const deps=JSON.parse(fs.readFileSync(path.join(c.root,'package.json'))).dependencies;
  for(const name of ['tinymce','tinymce-i18n'])if(!/^\d+\.\d+\.\d+$/.test(deps[name]))throw Error(`Не задана точная версия ${name}.`);
- return `${notes.trim()}\n\n### SHA-256\n\n\`\`\`text\n${Object.values(names).map(name=>`${files.get(name).sha}  ${name}`).join('\n')}\n\`\`\`\n\n[Исходники Notentica](${c.web}/tree/${c.tag}) · [TinyMCE ${deps.tinymce}](https://github.com/tinymce/tinymce/tree/${deps.tinymce}) · [Перевод ${deps['tinymce-i18n']}](https://github.com/mklkj/tinymce-i18n/tree/${deps['tinymce-i18n']})\n\n[Сборка и проверки](${c.web}/actions/runs/${c.run})${c.prepRun!==c.run?` · [Подготовка черновика](${c.web}/actions/runs/${c.prepRun})`:""} · Commit: \`${c.sha}\`.\n\n${c.marker}\n`;
+ return `${notes.trim()}\n\n### SHA-256\n\n\`\`\`text\n${[...Object.values(names),...webPackages].map(name=>`${files.get(name).sha}  ${name}`).join('\n')}\n\`\`\`\n\n[Исходники Notentica](${c.web}/tree/${c.tag}) · [TinyMCE ${deps.tinymce}](https://github.com/tinymce/tinymce/tree/${deps.tinymce}) · [Перевод ${deps['tinymce-i18n']}](https://github.com/mklkj/tinymce-i18n/tree/${deps['tinymce-i18n']})\n\n[Сборка и проверки](${c.web}/actions/runs/${c.run})${c.prepRun!==c.run?` · [Подготовка черновика](${c.web}/actions/runs/${c.prepRun})`:""} · Commit: \`${c.sha}\`.\n\n${c.marker}\n`;
 }
 function checkAsset(asset,file){
  if(asset.state!=='uploaded'||asset.size!==file.size||asset.digest!==`sha256:${file.sha}`)throw Error(`Вложение ${asset.name} отличается от проверенной сборки. Файлы не перезаписываются: используйте прежний черновик либо удалите его вручную перед новой сборкой.`);
@@ -134,7 +146,7 @@ async function resolveSource(env=process.env,api=request){
  const needs_signing=signing.conclusion==='skipped';
  const artifacts=(await api(`${base}/actions/runs/${input}/artifacts?per_page=100`)).artifacts;
  if(needs_signing&&artifacts.some(a=>a.name==='Notentica-update-metadata'))throw Error('Неожиданные метаданные пропущенного этапа подписи.');
- for(const name of ['Notentica-linux-x64','Notentica-windows-x64',...(needs_signing?[]:['Notentica-update-metadata'])])if(artifacts.filter(a=>a.name===name&&!a.expired).length!==1)throw Error(`Артефакт ${name} отсутствует, истёк или неоднозначен.`);
+ for(const name of ['Notentica-linux-x64','Notentica-windows-x64','Notentica-web',...(needs_signing?[]:['Notentica-update-metadata'])])if(artifacts.filter(a=>a.name===name&&!a.expired).length!==1)throw Error(`Артефакт ${name} отсутствует, истёк или неоднозначен.`);
  return {sha:run.head_sha,run:input,needs_signing};
 }
 if(require.main===module)(async()=>{
@@ -150,6 +162,6 @@ if(require.main===module)(async()=>{
  if(process.argv[2]!=='create')throw Error('Использование: release_draft.cjs resolve | preflight | create [каталог файлов]');
  const result=await createDraft(c,path.resolve(process.argv[3]||'artifacts/release-input'));
  console.log(JSON.stringify(result,null,2));
- if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,`## Черновик ${result.tag} готов\n\n[Открыть черновик](${result.url})\n\nПроверены подпись и четыре файла. Проверьте описание, затем нажмите **Publish release**, оставив **Set as latest release** включённым.\n\nРелиз не опубликован автоматически.\n`);
+ if(process.env.GITHUB_STEP_SUMMARY)fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY,`## Черновик ${result.tag} готов\n\n[Открыть черновик](${result.url})\n\nПроверены обе подписи и семь файлов. Проверьте описание, затем нажмите **Publish release**, оставив **Set as latest release** включённым.\n\nРелиз не опубликован автоматически.\n`);
 })().catch(e=>{console.error(e.message);process.exitCode=1;});
 module.exports={context,packages,preflight,createDraft,releaseBody,resolveSource};

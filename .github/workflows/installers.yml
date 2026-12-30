@@ -12,10 +12,10 @@ on:
         type: string
         default: ''
   pull_request:
-    paths: ['src-tauri/**', 'web/**', 'tests/**', 'build-web.cjs', 'package*.json', 'tools/**', 'assets/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/PORTABLE.md', 'RELEASE.md', '.github/workflows/installers.yml']
+    paths: ['server/**', '.github/workflows/selfhosted.yml', 'src-tauri/**', 'web/**', 'tests/**', 'build-web.cjs', 'package*.json', 'tools/**', 'assets/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/PORTABLE.md', 'RELEASE.md', '.github/workflows/installers.yml']
   push:
     branches: [main]
-    paths: ['src-tauri/**', 'web/**', 'tests/**', 'build-web.cjs', 'package*.json', 'tools/**', 'assets/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/PORTABLE.md', 'RELEASE.md', '.github/workflows/installers.yml']
+    paths: ['server/**', '.github/workflows/selfhosted.yml', 'src-tauri/**', 'web/**', 'tests/**', 'build-web.cjs', 'package*.json', 'tools/**', 'assets/**', 'LICENSE', 'THIRD_PARTY_NOTICES.md', 'docs/PORTABLE.md', 'RELEASE.md', '.github/workflows/installers.yml']
 permissions:
   contents: read
 jobs:
@@ -53,6 +53,10 @@ jobs:
           NOTENTICA_RELEASE_SHA: ${{ steps.source.outputs.sha }}
           NOTENTICA_RELEASE_RUN: ${{ steps.source.outputs.run }}
         run: node tools/release_draft.cjs preflight
+  web:
+    needs: release-check
+    if: ${{ always() && !cancelled() && !inputs.reuse_run && (needs.release-check.result == 'success' || needs.release-check.result == 'skipped') }}
+    uses: ./.github/workflows/selfhosted.yml
   package:
     needs: release-check
     if: ${{ always() && !cancelled() && !inputs.reuse_run && (needs.release-check.result == 'success' || needs.release-check.result == 'skipped') }}
@@ -147,8 +151,8 @@ jobs:
           retention-days: 14
 
   draft-release:
-    needs: [release-check, package, sign-update]
-    if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.draft_release && github.ref == 'refs/heads/main' && needs.release-check.result == 'success' && (inputs.reuse_run != '' || (needs.package.result == 'success' && needs.sign-update.result == 'success')) }}
+    needs: [release-check, package, web, sign-update]
+    if: ${{ always() && !cancelled() && github.event_name == 'workflow_dispatch' && inputs.draft_release && github.ref == 'refs/heads/main' && needs.release-check.result == 'success' && (inputs.reuse_run != '' || (needs.web.result == 'success' && needs.package.result == 'success' && needs.sign-update.result == 'success')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
@@ -185,6 +189,18 @@ jobs:
           path: artifacts/release-input/Notentica-update.json
           if-no-files-found: error
           retention-days: 14
+      - name: Sign web packages for the same version
+        env:
+          KEY: ${{ secrets.NOTENTICA_WEB_SIGNING_KEY }}
+        run: |
+          umask 077
+          test -n "$KEY"
+          keyfile=$(mktemp)
+          trap 'rm -f "$keyfile"' EXIT
+          printf '%s' "$KEY" > "$keyfile"
+          unset KEY
+          version=$(node -p "require('./.release-source/src-tauri/tauri.conf.json').version")
+          php tools/sign_server_release.php "$keyfile" artifacts/release-input/Notentica-web.zip "$version" "v$version" .release-source/RELEASE.md artifacts/release-input/Notentica-web-update.json
       - name: Verify files and prepare draft (never publish)
         env:
           GH_TOKEN: ${{ github.token }}

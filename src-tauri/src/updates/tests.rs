@@ -200,3 +200,32 @@ fn installation_failure_survives_restart_and_network_status() {
     assert_eq!(u.status().error.as_deref(), Some("Installation failed"));
     assert!(!root.join("updates/result.json").exists());
 }
+
+#[test]
+fn network_failures_explain_status_and_timeout_without_request_url() {
+    use std::net::TcpListener;
+    for timeout in [false, true] {
+        let server = TcpListener::bind("127.0.0.1:0").unwrap();
+        let address = server.local_addr().unwrap();
+        let worker = std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut request = [0; 2048];
+            stream.read(&mut request).unwrap();
+            if timeout {
+                std::thread::sleep(Duration::from_millis(300));
+            } else {
+                stream.write_all(b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+            }
+        });
+        let error = reqwest::blocking::Client::builder()
+            .no_proxy()
+            .timeout(Duration::from_millis(if timeout { 100 } else { 2000 }))
+            .build().unwrap()
+            .get(format!("http://{address}/?private=test-only"))
+            .send().and_then(|r| r.error_for_status()).unwrap_err();
+        let message = network_error(error);
+        assert!(message.contains(if timeout { "не ответил вовремя" } else { "HTTP 503" }));
+        assert!(!message.contains("private"));
+        worker.join().unwrap();
+    }
+}

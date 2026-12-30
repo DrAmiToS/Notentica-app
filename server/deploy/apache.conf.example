@@ -1,0 +1,24 @@
+# Example for Debian Apache + PHP-FPM. Replace hostname, path and certificates.
+# Enable proxy_fcgi, setenvif, ssl and the distribution's PHP-FPM configuration.
+<VirtualHost *:80>
+    ServerName notes.example.org
+    Redirect permanent / https://notes.example.org/
+</VirtualHost>
+<VirtualHost *:443>
+    ServerName notes.example.org
+    DocumentRoot /srv/notentica/public
+    SSLEngine on
+    SSLCertificateFile /path/to/fullchain.pem
+    SSLCertificateKeyFile /path/to/privkey.pem
+    <Directory /srv/notentica/public>
+        Options -Indexes
+        AllowOverride None
+        Require all granted
+        DirectoryIndex index.php
+        <FilesMatch "^\.">
+            Require all denied
+        </FilesMatch>
+    </Directory>
+    ErrorLog ${APACHE_LOG_DIR}/notentica-error.log
+    CustomLog ${APACHE_LOG_DIR}/notentica-access.log combined
+</VirtualHost>

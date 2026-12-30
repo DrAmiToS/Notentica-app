@@ -1,14 +1,18 @@
 #!/usr/bin/env python3
 """Collect dependency manifests and upstream notices from Cargo/npm, never user data."""
+import argparse
 import json
 from pathlib import Path
 import shutil
 import subprocess
+parser = argparse.ArgumentParser()
+parser.add_argument('--web-only', action='store_true', help='Collect only shipped web dependencies, without Cargo')
+args = parser.parse_args()
 root = Path(__file__).resolve().parents[1]
 out = root / 'artifacts' / 'licenses'
 if out.exists(): shutil.rmtree(out)
 out.mkdir(parents=True, exist_ok=True)
-meta = json.loads(subprocess.check_output(['cargo','metadata','--locked','--format-version','1','--manifest-path',str(root/'src-tauri/Cargo.toml')]))
+meta = {'packages': []} if args.web_only else json.loads(subprocess.check_output(['cargo','metadata','--locked','--format-version','1','--manifest-path',str(root/'src-tauri/Cargo.toml')]))
 records = []
 for package in meta['packages']:
     if not package.get('source'):
@@ -24,7 +28,7 @@ for package in meta['packages']:
         if source.is_file(): files.add(source)
     for file in files: shutil.copyfile(file,target/file.name)
     records.append({'name':package['name'],'version':package['version'],'license':package.get('license'),'repository':package.get('repository'),'notices':sorted(p.name for p in files)})
-for name in ['tinymce','tinymce-i18n','dompurify','marked','lucide-static','highlight.js']:
+for name in ['tinymce','tinymce-i18n','dompurify','marked','lucide-static','highlight.js'] + (['js-sha256'] if args.web_only else []):
     directory = root/'node_modules'/name
     package = json.loads((directory/'package.json').read_text(encoding='utf-8'))
     target = out/'npm'/name; target.mkdir(parents=True, exist_ok=True)

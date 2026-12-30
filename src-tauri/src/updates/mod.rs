@@ -28,6 +28,25 @@ fn now() -> u64 {
 fn io(e: impl std::fmt::Display) -> String {
     format!("Ошибка обновления: {e}")
 }
+// Preserve a useful cause without exposing redirected URLs and their query strings.
+fn network_error(e: reqwest::Error) -> String {
+    if e.is_timeout() {
+        return "Сервер обновлений не ответил вовремя. Проверьте соединение и повторите попытку.".into();
+    }
+    if let Some(status) = e.status() {
+        return format!("Сервер обновлений вернул HTTP {}. Повторите попытку позже.", status.as_u16());
+    }
+    let e = e.without_url();
+    let mut details = e.to_string();
+    let mut cause = std::error::Error::source(&e);
+    for _ in 0..4 {
+        let Some(next) = cause else { break };
+        details.push_str(": ");
+        details.push_str(&next.to_string());
+        cause = next.source();
+    }
+    format!("Ошибка соединения с сервером обновлений: {details}")
+}
 fn read_json<T: serde::de::DeserializeOwned>(p: &Path) -> Result<T> {
     let mut b = Vec::new();
     File::open(p)
@@ -282,14 +301,14 @@ impl Updates {
                     s.last_attempt = now();
                     me.commit(&mut i, s)?;
                 }
-                let response = client(12)?.get(manifest::ENDPOINT).send().map_err(io)?;
+                let response = client(12)?.get(manifest::ENDPOINT).send().map_err(network_error)?;
                 let envelope = if response.status() == reqwest::StatusCode::NOT_FOUND {
                     None
                 } else {
                     let mut b = Vec::new();
                     response
                         .error_for_status()
-                        .map_err(io)?
+                        .map_err(network_error)?
                         .take(MAX_MANIFEST + 1)
                         .read_to_end(&mut b)
                         .map_err(io)?;

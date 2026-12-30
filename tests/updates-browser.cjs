@@ -33,6 +33,22 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
   assert.equal(await page.evaluate(()=>t.calls.filter(c=>c.cmd==='update_check').at(-1).a.force),true);
   await page.evaluate(()=>t.failCheck=true);await page.click('#update-check');assert((await page.locator('#update-check-status').innerText()).includes('Тестовая ошибка'));
   await page.evaluate(()=>t.failCheck=false);await page.click('#update-check');
+  // Native checks finish asynchronously: keep their actual failure visible and allow retry.
+  await page.evaluate(async()=>{t.state.version=null;t.state.error='Не удалось подключиться к серверу обновлений (тайм-аут).';await t.ui.maintenance(false);});
+  assert((await page.locator('#update-check-status').innerText()).includes('тайм-аут'));
+  assert.equal(await page.locator('#update-check').isEnabled(),true);
+  for(const dark of [false,true]){
+   await page.evaluate(d=>document.body.classList.toggle('dark',d),dark);
+   const style=await page.locator('#update-check').evaluate(e=>{const s=getComputedStyle(e);return {border:s.borderTopStyle,width:s.borderTopWidth,bg:s.backgroundColor};});
+   assert.equal(style.border,'solid');assert.equal(style.width,'1px');assert.notEqual(style.bg,'rgba(0, 0, 0, 0)');
+  }
+  await page.evaluate(async()=>{t.state.error=null;t.state.phase='checking';await t.ui.maintenance(false);});
+  assert(await page.locator('#update-check').isDisabled());
+  await page.evaluate(()=>{t.state.phase='idle';});
+  await page.waitForFunction(()=>!document.querySelector('#update-check').disabled);
+  assert((await page.locator('#update-check-status').innerText()).includes('Новых обновлений нет'));
+  await page.evaluate(async()=>{t.state.version='0.8.0';await t.ui.maintenance(false);});
+
   await page.click('#info-update-open');assert.equal(await page.locator('#settings-dialog').isVisible(),false);assert(await page.locator('#update-dialog').isVisible());
   await page.keyboard.press('Escape');await page.locator('#settings-dialog').waitFor({state:'visible'});assert(await page.locator('#info-settings').isVisible());
   await page.click('#info-update-open');await page.click('#update-close');await page.locator('#settings-dialog').waitFor({state:'visible'});

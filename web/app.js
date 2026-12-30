@@ -1,7 +1,8 @@
+import {invoke,isWeb} from './platform.js';
 import {installExternalLinks} from './external-links.js';
 import {createSearchFocus} from './search-focus.js';
 import {createSession} from './session.js';
-import {exportHtml} from './export-html.js';
+import {exportHtml,downloadDraft} from './export-html.js';
 import {createProgress,Cancelled} from './progress.js';
 import {createUpdates} from './updates.js';
 import {createDataSettings} from './data-settings.js';
@@ -16,7 +17,6 @@ import {createAppearance} from './appearance.js';
 import {createContextMenu} from './context-menu.js';
 import {HtmlEditor,sanitize} from './tiny-editor.js';
 import {runEditorChecks} from './smoke.js';
-const invoke=(command,args={})=>window.__TAURI__.core.invoke(command,args);
 const $=id=>document.getElementById(id);
 const showPreview=createHistoryPreview($('version-preview'));
 decorateIcons();installTooltips();const menu=createContextMenu();let searchFocus,appearance,readability,moveTarget=null,renameTarget=null;
@@ -26,7 +26,10 @@ let session,updates,starting=true;
 let current=null,rows=[],folders=[],activeFolder=null,timer,queue=Promise.resolve(),busy=false,folderEditing=null,openTabs=[],scrollPositions=new Map(),editorSessions=new Map(),historySelection=undefined,previewRequest=0; 
 function error(value){
     const message=value?(value.message||String(value)):'';
-    $('error').hidden=!message;$('error').textContent=message;
+    const conflict=current?.conflict;
+    $('save-conflict').hidden=!conflict;
+    $('error').hidden=!message||value===conflict;
+    $('error').textContent=$('error').hidden?'':message;
     $('folder-error').textContent=$('folder-dialog').open?message:'';
     for(const name of ['history','settings','move','rename','restore-backup'])if($(name+'-dialog').open)$(name+'-error').textContent=message;
 }
@@ -47,23 +50,40 @@ function markDirty(){
     updates?.activity();
     if(!current||current.deleted||busy)return;
     current.changed++;$('status').textContent='Есть несохранённые изменения…';
-    clearTimeout(timer);timer=setTimeout(()=>flush().catch(()=>{}),700);
+    clearTimeout(timer);
+    if(!current.conflict)timer=setTimeout(()=>flush().catch(()=>{}),700);
 }
-async function flush(){
+// A new editor session, explicit save or conflict resolution ends the previous batch.
+function newHistoryGroup(){
+    return Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
+}
+async function flush(replaceVersion=null,manual=false){
     clearTimeout(timer);if(!current)return;
-    const note=current,revision=note.changed,snapshot={title:$('title').value,html:editor.serialize(),plain:editor.plainText()};
+    const note=current,explicit=manual||replaceVersion!==null;
+    const historyGroup=explicit?null:note.historyGroup;
+    if(explicit)note.historyGroup=newHistoryGroup();
+    const revision=note.changed,snapshot={title:$('title').value,html:editor.serialize(),plain:editor.plainText()};
     queue=queue.catch(()=>{}).then(async()=>{
         if(revision<=note.saved)return;
+        if(note.conflict&&replaceVersion===null)throw note.conflict;
         try{
-            note.version=await invoke('save_note',{id:note.id,...snapshot,expected:note.version});
+            note.version=await invoke('save_note',{id:note.id,...snapshot,historyGroup,expected:replaceVersion??note.version});
+            note.conflict=null;
             note.saved=revision;note.title=snapshot.title;
             for(const list of [rows,searchRows]){const item=list.find(n=>n.id===note.id);if(item){item.title=note.title;item.plain=snapshot.plain.slice(0,160);}}
-            if(current===note){$('status').textContent=note.saved===note.changed?'Сохранено на компьютере':'Есть новые изменения…';error(null);}
+            if(current===note){$('status').textContent=note.saved===note.changed?(isWeb?'Сохранено на сервере':'Сохранено на компьютере'):'Есть новые изменения…';error(null);}
             renderNoteList();updateSavedTab(note);session?.schedule();
             // Saving does not change list order. Only an active/pending search
             // needs a fresh result; keep its current page visible while querying.
             if($('search').value.trim()||searchLoading)void queryNotes('refresh');
-        }catch(e){if(current===note){$('status').textContent='Не сохранено — оставьте окно открытым';error(e);}throw e;}
+        }catch(e){
+            if(e?.code==='note_conflict'||e==='note_conflict'){
+                note.conflict=new Error('Заметка изменилась в другом окне. Ваши правки остались в редакторе.');
+                e=note.conflict;
+            }
+            if(current===note){$('status').textContent='Не сохранено — оставьте окно открытым';error(e);}
+            throw e;
+        }
     });
     return queue;
 }
@@ -89,6 +109,7 @@ function ensureQuery(){
 $('previous-notes').onclick=()=>{if(!busy&&!searchLoading)queryNotes('previous');};
 $('more-notes').onclick=()=>{if(!busy&&!searchLoading)queryNotes(true);};
 function render(){
+    $('save-conflict').hidden=!current?.conflict;
     ensureQuery();
     const editable=!!current&&!current.deleted;
     $('version-restore').disabled=historySelection===undefined||!!current?.deleted;
@@ -134,7 +155,7 @@ function renderNoteList(){
             const heading=document.createElement('span');heading.className='note-name';
             const name=document.createElement('span');name.className='note-title';heading.append(name);
             b.append(heading,document.createElement('small'));
-            b.onclick=()=>{const term=$('search').value.trim();return runAction(async()=>{await openNote(row.id);if(term&&term===$('search').value.trim())await searchFocus.reveal(term);});};
+            b.onclick=()=>{const term=$('search').value.trim();return runAction(async()=>{await openNote(row.id);drawer(null);if(term&&term===$('search').value.trim())await searchFocus.reveal(term);});};
         }
         b.classList.toggle('active',current?.id===row.id);b.setAttribute('aria-pressed',String(current?.id===row.id));
         const title=row.title||'Без названия',name=b.querySelector('.note-title');
@@ -178,22 +199,39 @@ async function openNote(id){
     rememberSession();
     const session=editorSessions.get(id);
     if(!openTabs.includes(id))openTabs.push(id);
-    current={...note,changed:0,saved:0};$('title').value=note.title;editor.setHtml(note.html);
+    current={...note,changed:0,saved:0,historyGroup:newHistoryGroup()};$('title').value=note.title;editor.setHtml(note.html);
     if(session?.html===note.html)editor.restoreSession(session.undo);
     editorSessions.delete(id);
     editor.doc.scrollingElement.scrollTop=scrollPositions.get(id)||0;
-    $('status').textContent='Сохранено на компьютере';error(null);render();
+    $('status').textContent=isWeb?'Сохранено на сервере':'Сохранено на компьютере';error(null);render();
 }
 async function refresh(){
     [rows,folders]=await Promise.all([invoke('list_notes'),invoke('list_folders')]);
     if(activeFolder!==null&&activeFolder!=='trash'&&!folders.some(f=>f.id===activeFolder))activeFolder=null;
     clearTimeout(searchTimer);await queryNotes();
 }
+const narrow=matchMedia('(max-width:760px)');
+function drawer(pane){
+    if(!narrow.matches)pane=null;
+    if(pane)document.body.dataset.drawer=pane;else delete document.body.dataset.drawer;
+    $('mobile-menu').setAttribute('aria-expanded',String(!!pane));
+    document.querySelector('.workspace').inert=!!pane;
+}
+narrow.addEventListener('change',()=>drawer(null));
+$('mobile-menu').onclick=()=>drawer('notes');
+$('mobile-shade').onclick=()=>drawer(null);
+$('mobile-folders').onclick=()=>drawer('folders');
+$('mobile-notes').onclick=()=>drawer('notes');
+$('mobile-settings').onclick=()=>$('settings').click();
+$('mobile-trash').onclick=()=>$('trash').click();
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!document.querySelector('dialog[open]'))drawer(null);});
+// Folder navigation filters the list without changing the open editor or tabs.
 function chooseFolder(id){return runAction(async()=>{
-    activeFolder=id;$('search').value='';clearTimeout(searchTimer);await queryNotes();
-    const notes=visibleRows();
-    if(current&&notes.some(n=>n.id===current.id)){render();return;}
-    if(notes.length)await openNote(notes[0].id);else {rememberScroll();clearCurrent();}
+    activeFolder=id;
+    $('search').value='';
+    clearTimeout(searchTimer);
+    await queryNotes();
+    if(document.body.dataset.drawer)drawer('notes');
 });}
 function rememberSession(){
     rememberScroll();
@@ -250,12 +288,14 @@ updates=createUpdates({invoke,canInstall:()=>!busy&&!document.querySelector('.to
     try{await flush();session?.flush();await invoke('update_install',{version});}
     finally{setBusy(false);render();}
 }});
-const dataSettings=createDataSettings({invoke,runAction,resetWorkspace,getBusy:()=>busy,onMaintenance:created=>updates.maintenance(created),setStatus:text=>$('status').textContent=text});
+const dataSettings=createDataSettings({invoke,progress,runAction,resetWorkspace,purgeNotes,refreshRows:refreshAfterCleanup,getBusy:()=>busy,onMaintenance:created=>updates.maintenance(created),setStatus:text=>$('status').textContent=text});
 $('settings').onclick=async()=>{
     if(busy)return;menu.close();error(null);$('settings-dialog').showModal();
     appearance.refresh();
     try{await dataSettings.refresh();}catch(e){$('settings-error').textContent=String(e);}
 };
+if(isWeb)window.notenticaPlatform.beforeMaintenance=async()=>{if(busy)throw Error('Дождитесь завершения операции.');await flush();session?.flush();};
+if(isWeb)document.getElementById('web-logout').onclick=()=>runAction(async()=>{await flush();session?.flush();await invoke('logout');location.assign('../');});
 $('settings-close').onclick=()=>$('settings-dialog').close();
 let infoLoaded=false;
 async function loadInfo(){
@@ -268,7 +308,8 @@ for(const id of ['info-github','info-issues']){$(id).onclick=openProject;$(id).o
 
 document.querySelectorAll('[data-settings-page]').forEach(button=>button.onclick=()=>{
     const page=button.dataset.settingsPage;document.querySelectorAll('[data-settings-page]').forEach(b=>{b.classList.toggle('active',b===button);b.setAttribute('aria-pressed',String(b===button));});
-    $('appearance-settings').hidden=page!=='appearance';$('data-settings').hidden=page!=='data';$('info-settings').hidden=page!=='info';
+    document.querySelectorAll('.settings-layout > section').forEach(section=>{section.hidden=section.id!==page+'-settings';});
+    if(page==='data')void dataSettings.usage();
     if(page==='info')void loadInfo();
 });
 $('all-notes').onclick=()=>chooseFolder(null);$('trash').onclick=()=>chooseFolder('trash');
@@ -286,7 +327,10 @@ async function previewVersion(revision,button){
 function showHistory(id){return runAction(async()=>{
     if(current?.id!==id)await openNote(id);
     const versions=await invoke('list_revisions',{id:current.id});$('versions').replaceChildren();historySelection=undefined;$('version-restore').disabled=true;$('history-error').textContent='';$('version-title').textContent='Выберите версию';showPreview('');
-    const original=document.createElement('button');original.textContent='Оригинал из архива';original.onclick=()=>previewVersion(null,original);$('versions').append(original);
+    if(current.has_original??Boolean(current.original)){
+        const original=document.createElement('button');original.textContent='Оригинал из архива';
+        original.onclick=()=>previewVersion(null,original);$('versions').append(original);
+    }else if(!versions.length)$('version-title').textContent='История пока пуста';
     for(const v of versions){const b=document.createElement('button'),label=document.createElement('span'),date=document.createElement('small');label.textContent=v.title||'Без названия';date.textContent='Сохранено в истории: '+versionDate(v.saved_at);b.append(label,date);b.onclick=()=>previewVersion(v.id,b);$('versions').append(b);}
     $('history-dialog').showModal();
 });}
@@ -295,7 +339,7 @@ $('history-close').onclick=()=>$('history-dialog').close();
 $('version-restore').onclick=()=>runAction(async()=>{
     if(historySelection===undefined||current.deleted)return;
     const id=current.id;await invoke('restore_revision',{id,revision:historySelection,expected:current.version});
-    await indexPending();await refresh();await openNote(id);$('history-dialog').close();$('status').textContent='Версия восстановлена. Предыдущий текст сохранён в истории.';
+    await indexPending();await refresh();await openNote(id);drawer(null);$('history-dialog').close();$('status').textContent='Версия восстановлена. Предыдущий текст сохранён в истории.';
 });
 $('insert-code').onclick=()=>editor.insertHtml('<pre><code>Введите команду</code></pre><p><br></p>');
 $('insert-table').onclick=()=>editor.insertHtml('<table><tr><th>Название</th><th>Значение</th></tr><tr><td>Пример</td><td>—</td></tr></table><p><br></p>');
@@ -303,9 +347,37 @@ $('insert-link').onclick=()=>{$('link-url').value='';$('link-error').textContent
 $('link-cancel').onclick=()=>$('link-dialog').close();
 $('link-form').onsubmit=e=>{e.preventDefault();try{const url=new URL($('link-url').value);if(!['https:','http:','mailto:'].includes(url.protocol))throw Error('Разрешены ссылки https, http и mailto.');editor.command('createLink',url.href);$('link-dialog').close();}catch(e){$('link-error').textContent=e.message;}};
 $('title').addEventListener('input',markDirty);$('search').addEventListener('input',()=>{searchFocus?.clear();render();});
-$('save').onclick=()=>flush().catch(()=>{});
+$('save').onclick=()=>flush(null,true).catch(()=>{});
+// These two actions must bypass runAction's automatic flush of the stale version.
+$('force-save').onclick=async()=>{
+    const note=current;
+    if(busy||!note?.conflict)return;
+    clearTimeout(timer);setBusy(true);
+    try{
+        const latest=await invoke('load_note',{id:note.id});
+        if(latest.deleted)throw Error('Заметка в корзине. Скачайте свои изменения перед восстановлением заметки.');
+        $('data-confirm-dialog').inert=false;
+        const ok=await dataSettings.confirm('Сохранить принудительно?',
+            'Ваши правки заменят заголовок и текст заметки «'+latest.title+'». Предыдущая версия останется в истории.',
+            'Сохранить принудительно');
+        if(!ok||current!==note)return;
+        await flush(latest.version);
+        note.folder_id=latest.folder_id;
+        await refresh();
+    }catch(e){error(e);}
+    finally{setBusy(false);render();}
+};
+$('download-draft').onclick=async()=>{
+    if(busy||!current?.conflict)return;
+    const title=$('title').value,html=editor.serialize();
+    try{
+        if(isWeb)downloadDraft(title,html);
+        else if(!await invoke('download_draft',{title,html:exportHtml(html)}))return;
+        $('status').textContent=(isWeb?'Скачивание началось.':'HTML-файл сохранён.')+' Изменения в заметке не сохранены.';
+    }catch(e){error(e);}
+};
 $('new').onclick=()=>runAction(async()=>{
-    const id=await invoke('new_note',{folderId:activeFolder});await refresh();await openNote(id);
+    const id=await invoke('new_note',{folderId:activeFolder});await refresh();await openNote(id);drawer(null);
     activeFolder=current.folder_id;$('search').value='';$('status').textContent='Новая заметка создана';
 });
 function folderDialog(id=null){
@@ -316,9 +388,9 @@ function folderDialog(id=null){
 $('new-folder').onclick=()=>folderDialog();
 $('folder-form').onsubmit=e=>{e.preventDefault();runAction(async()=>{
     const name=$('folder-name').value;
-    if(folderEditing===null){activeFolder=await invoke('create_folder',{name});clearCurrent();$('search').value='';}
+    if(folderEditing===null){activeFolder=await invoke('create_folder',{name});$('search').value='';}
     else await invoke('rename_folder',{id:folderEditing,name});
-    await refresh();$('folder-dialog').close();$('status').textContent=folderEditing===null?'Папка создана':'Название папки сохранено';
+    await refresh();$('folder-dialog').close();if(folderEditing===null)drawer('notes');$('status').textContent=folderEditing===null?'Папка создана':'Название папки сохранено';
 });};
 $('folder-cancel').onclick=()=>{$('folder-dialog').close();error(null);};
 function removeFolder(id){return runAction(async()=>{
@@ -354,9 +426,24 @@ function pinFolder(id,pinned){return runAction(async()=>{await invoke('pin_folde
 function deleteNote(id){return runAction(async()=>{
     const note=await invoke('load_note',{id}),deleted=!note.deleted;
     const version=await invoke('set_deleted',{id,deleted,expected:note.version});
-    if(current?.id===id){current.deleted=deleted;current.version=version;activeFolder=deleted?'trash':current.folder_id;}
+    if(deleted){
+        openTabs=openTabs.filter(tab=>tab!==id);
+        editorSessions.delete(id);scrollPositions.delete(id);
+        if(current?.id===id){
+            clearCurrent();
+            const next=openTabs.find(tab=>rows.some(r=>r.id===tab&&!r.deleted));
+            if(next)await openNote(next);else drawer('notes');
+        }
+    }else if(current?.id===id){current.deleted=false;current.version=version;activeFolder=current.folder_id;}
     await refresh();$('status').textContent=deleted?'Заметка в корзине. Её можно восстановить.':'Заметка восстановлена';
 });}
+async function refreshAfterCleanup(){
+    await refresh();
+    const valid=new Set(rows.map(n=>n.id));openTabs=openTabs.filter(id=>valid.has(id));
+    for(const id of editorSessions.keys())if(!valid.has(id))editorSessions.delete(id);
+    for(const id of scrollPositions.keys())if(!valid.has(id))scrollPositions.delete(id);
+    if(current?.deleted&&!valid.has(current.id)){if(openTabs.length)await openNote(openTabs[0]);else clearCurrent();}
+}
 async function purgeNotes(id=null){
     if(busy)return;let preview;
     await runAction(async()=>{preview=await invoke('prepare_purge',{id});});if(!preview)return;
@@ -364,11 +451,7 @@ async function purgeNotes(id=null){
         await invoke('cancel_purge').catch(()=>{});return;
     }
     await runAction(async()=>{
-        const safety=await invoke('confirm_purge',{ticket:preview.ticket});await refresh();
-        const valid=new Set(rows.map(n=>n.id));openTabs=openTabs.filter(id=>valid.has(id));
-        for(const id of editorSessions.keys())if(!valid.has(id))editorSessions.delete(id);
-        for(const id of scrollPositions.keys())if(!valid.has(id))scrollPositions.delete(id);
-        if(current&&!valid.has(current.id)){if(openTabs.length)await openNote(openTabs[0]);else clearCurrent();}
+        const safety=await invoke('confirm_purge',{ticket:preview.ticket});await refreshAfterCleanup();
         $('status').textContent='Удалено. Страховочная копия: '+safety;
     });
 }
@@ -435,7 +518,7 @@ document.querySelectorAll('[data-format]').forEach(button=>button.onclick=()=>ed
 const sourceDialog=createSourceDialog(editor,{save:flush});
 $('html-paste').onclick=()=>runAction(()=>sourceDialog.open('insert'));
 $('html-edit').onclick=()=>runAction(()=>sourceDialog.open('edit'));
-document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();flush().catch(()=>{});}});
+document.addEventListener('keydown',e=>{if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='s'){e.preventDefault();flush(null,true).catch(()=>{});}});
 window.notenticaRequestClose=async()=>{
     if(starting){await invoke('close_window');return;}
     if(busy){$('status').textContent='Дождитесь завершения текущего действия';return;}
@@ -446,17 +529,21 @@ async function start(){
     const initialAppearance=invoke('system_appearance').catch(()=>({dark:null,accent:null}));
     await editor.init();
     searchFocus=createSearchFocus(editor);
-    createInterfaceZoom(invoke,editor);readability=createReadability(editor,{getNote:()=>current,runAction,save:flush});appearance=createAppearance(invoke,editor,await initialAppearance);appearance.apply();
+    if(!isWeb)createInterfaceZoom(invoke,editor);readability=createReadability(editor,{getNote:()=>current,runAction,save:flush});appearance=createAppearance(invoke,editor,await initialAppearance);appearance.apply();
     session=createSession(()=>{rememberScroll();return {tabs:openTabs,active:current?.id||null,folder:activeFolder,search:$('search').value,scroll:[...scrollPositions].filter(([id])=>openTabs.includes(id))};});
     const saved=session.connect(await invoke('storage_location',{session:true}));
-    editor.doc.addEventListener('scroll',()=>session.schedule(),true);window.addEventListener('beforeunload',()=>session.flush());
+    editor.doc.addEventListener('scroll',()=>session.schedule(),true);window.addEventListener('beforeunload',e=>{session.flush();if(isWeb&&current&&current.changed>current.saved){e.preventDefault();e.returnValue='';}});
     await indexPending();await refresh();
     if(saved){
         openTabs=saved.tabs.filter(id=>rows.some(n=>n.id===id));scrollPositions=new Map(saved.scroll.filter(([id])=>openTabs.includes(id)));
         activeFolder=saved.folder==='trash'||folders.some(f=>f.id===saved.folder)?saved.folder:null;$('search').value=saved.search;
         const id=openTabs.includes(saved.active)?saved.active:openTabs[0];if(id)await openNote(id);else clearCurrent();
-    }else if(rows.length)await openNote(rows[0].id);else clearCurrent();
-    session.activate();setBusy(false);render();starting=false;window.notenticaStartup?.finish();
+    }else{
+        const active=rows.filter(n=>!n.deleted);
+        if(narrow.matches&&isWeb)active.sort((a,b)=>Number(b.version)-Number(a.version));
+        if(active.length)await openNote(active[0].id);else clearCurrent();
+    }
+    session.activate();if(!current)drawer("notes");setBusy(false);render();starting=false;window.notenticaStartup?.finish();
     editor.doc.addEventListener('pointerdown',updates.activity,true);editor.doc.addEventListener('keydown',updates.activity,true);editor.doc.addEventListener('wheel',updates.activity,{capture:true,passive:true});
     dataSettings.automatic().finally(()=>updates.start());
     if(await invoke('smoke_enabled')){

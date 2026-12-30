@@ -1,0 +1,61 @@
+<section id="profile-settings" hidden>
+ <h3>Профиль</h3><form id="web-profile-form" class="web-form">
+ <label>Логин<input name="login" readonly autocomplete="username"></label>
+ <label>Имя<input name="name" maxlength="100" required></label>
+ <div class="web-actions"><button type="submit" class="primary">Сохранить имя</button>
+ <button type="button" id="web-password-toggle" aria-expanded="false" aria-controls="web-password-fields">Сменить пароль</button></div>
+ </form>
+ <form id="web-password-fields" class="web-form" hidden>
+ <label>Текущий пароль<input name="password" type="password" required autocomplete="current-password"></label>
+ <label>Новый пароль<input name="newPassword" type="password" minlength="12" required autocomplete="new-password" placeholder="Не менее 12 символов"></label>
+ <label>Повторите новый пароль<input name="repeat" type="password" required autocomplete="new-password"></label>
+ <div class="web-actions"><button class="primary">Сохранить пароль</button></div>
+ </form>
+ <p id="web-profile-status" role="status"></p>
+ <h3>Активные сеансы</h3><div id="devices"></div>
+ <button id="web-logout" data-icon="logout">Выйти из аккаунта</button>
+</section>
+<section id="admin-settings" hidden>
+ <details class="settings-fold" id="users-fold"><summary data-icon="users">Пользователи</summary><div class="web-actions"><button id="web-users-refresh">Обновить список</button><button id="web-user-add" class="primary">Добавить пользователя</button></div>
+ <p class="hint">Объём текста, оригиналов и истории указан без индексов и служебных расходов базы. Копии и временные архивы посчитаны отдельно. Блокировка сохраняет данные и завершает сеансы.</p>
+
+ <div id="web-users" class="web-users"></div><p id="web-admin-status" role="status"></p>
+ </details>
+ <div class="data-group">
+ <h3>Резервные копии сервера</h3>
+ <p class="hint">Полная база со всеми пользователями, их заметками и настройками. Файлы сайта и параметры подключения в ZIP не входят.</p>
+ <div class="data-actions"><button id="db-create" data-icon="archive">Создать копию базы</button><button id="migration-toggle" data-icon="exchange" aria-controls="migration-guide" aria-expanded="false">Миграция и восстановление…</button></div>
+ <div id="migration-guide" hidden>
+ <p>Так можно перенести всех пользователей, их заметки и настройки на другой хостинг. Личная копия из раздела «Данные» для этого не подходит.</p>
+ <ol>
+  <li><strong>На старом сервере</strong> в разделе «Резервные копии сервера» нажмите «Создать копию базы». Скачайте новый ZIP из списка. Изменения, сделанные после создания копии, в него не попадут.</li>
+  <li><strong>На новом хостинге</strong> установите Notentica с пустой базой и создайте временного администратора. Не добавляйте пользователей, папки или заметки.</li>
+  <li><strong>Загрузите архив.</strong> Переименуйте ZIP в <code>restore.zip</code>. Через файловый менеджер хостинга или SFTP загрузите его без распаковки в папку <code>var</code> новой установки. Она находится рядом с <code>public</code>. Проверьте путь <code>var/restore.zip</code>. Не размещайте архив в публичной папке сайта.</li>
+  <li><strong>На новом сайте</strong> войдите под временным администратором и откройте «Настройки → Администрирование → Миграция и восстановление». Нажмите «Восстановить всю базу» и введите пароль временного администратора. Его учётная запись будет заменена учётными записями из архива.</li>
+  <li><strong>После восстановления</strong> войдите на новый сайт с логином и паролем администратора старого сервера. Проверьте пользователей и заметки, затем заново настройте cron. Сохраните старый сервер до окончания проверки.</li>
+ </ol>
+ <button id="db-restore">Восстановить всю базу…</button></div>
+ <label class="check-label"><input type="checkbox" id="daily-db"> Создавать копию раз в сутки через cron</label>
+ <div class="db-schedule"><label for="keep-db">Хранить ежедневные копии</label>
+ <div class="day-counter"><button id="db-minus" aria-label="Уменьшить срок хранения копий">−</button><input type="number" id="keep-db" min="1" max="3650" required aria-describedby="db-units"><button id="db-plus" aria-label="Увеличить срок хранения копий">+</button><span id="db-units">дней</span></div>
+ <button id="db-config">Сохранить</button></div>
+ <div id="database-files" hidden><h4>Копии всей базы</h4><div id="db-files" class="backup-list"></div></div>
+ <p id="db-status" role="status"></p></div>
+ <div class="data-group">
+ <h3>Cron <span id="web-cron-ok" hidden>– <span role="img" aria-label="Работает">✓</span></span></h3>
+ <div class="hint" id="web-cron-detail" role="status"></div>
+ <div id="web-cron-alert" hidden>
+ <div class="web-actions"><span role="status" id="web-cron-status"></span><button id="web-cron-refresh">Проверить статус</button></div>
+ </div>
+ <div id="web-cron-setup" hidden>
+ <label for="web-cron-mode">Формат команды</label>
+ <select id="web-cron-mode"><option value="line">Строка для crontab</option><option value="command">Команда для панели хостинга</option></select>
+ <div class="cron-copy"><input readonly id="web-cron-command" aria-label="Команда cron"><button id="web-cron-copy" data-icon="copy" title="Копировать команду" data-icon-only>Копировать</button></div>
+ <span role="status" id="web-cron-feedback"></span>
+ <p class="hint">Запускайте каждые 10 минут от пользователя сайта. Уточните путь к PHP 8.4+ на хостинге. Задание очищает временные файлы и проверяет, пора ли создать ежедневные копии.</p>
+ </div>
+ </div>
+ <details class="settings-fold"><summary data-icon="server">Обновление сервера</summary><p id="web-update-status" role="status"></p><pre id="web-release-notes" class="web-release-notes" hidden></pre>
+ <div class="web-actions"><button id="web-update-check" class="primary">Проверить обновления</button><button id="web-update-install" class="primary" hidden>Установить обновление…</button></div>
+ <p class="hint">Перед переключением создаётся общая страховочная копия. Во время установки операции с заметками приостанавливаются. Старый код сохраняется для отката.</p>
+</details></section>

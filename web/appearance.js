@@ -1,6 +1,6 @@
 const key='notentica-appearance-v1';
 export function createAppearance(invoke,editor,initialSystem=null){
- let prefs={theme:'system',accent:'system',resources:true,codeLimit:false,codeLines:20},system=initialSystem||{dark:null,accent:null},pending=null,lastRead=initialSystem?Date.now():0,lastDark=null;
+ let prefs={theme:'system',accent:'system',resources:false,codeLimit:false,codeLines:20},system=initialSystem||{dark:null,accent:null},pending=null,lastRead=initialSystem?Date.now():0,lastDark=null;
  try{const saved=JSON.parse(localStorage.getItem(key));if(['system','light','dark'].includes(saved?.theme))prefs.theme=saved.theme;if(['system','blue'].includes(saved?.accent))prefs.accent=saved.accent;if(typeof saved?.resources==='boolean')prefs.resources=saved.resources;if(typeof saved?.codeLimit==='boolean')prefs.codeLimit=saved.codeLimit;if(Number.isSafeInteger(saved?.codeLines)&&saved.codeLines>=1)prefs.codeLines=saved.codeLines;}catch(_){}
  const media=matchMedia('(prefers-color-scheme: dark)');
  const mix=(a,b,t)=>a.map((v,i)=>Math.round(v*(1-t)+b[i]*t));

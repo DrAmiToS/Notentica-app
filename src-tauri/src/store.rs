@@ -4,11 +4,17 @@ use serde_json::{json, Value};
 use sha2::{Digest,Sha256};
 use std::{collections::{BTreeMap,BTreeSet}, fs::File, io::Read, path::Path};
 
+const IMPORT_FOLDERS:usize=10_000;
+const IMPORT_NOTES:usize=50_000;
+// Each checkout note has a JSON and an HTML entry, plus archive-level files.
+const IMPORT_ENTRIES:usize=2*IMPORT_NOTES+16;
+
+pub const SAVE_CONFLICT:&str="Заметка уже изменилась. Несохранённый текст оставлен в редакторе; сначала разрешите конфликт.";
 type Result<T> = std::result::Result<T,String>;
 fn err(e:impl std::fmt::Display)->String {format!("Ошибка локального хранилища: {e}")}
 fn stamp()->String {crate::library::stamp()}
 #[derive(Serialize)]
-pub struct Note {pub id:i64,pub folder_id:i64,pub title:String,pub html:String,pub original:String,pub version:String,pub deleted:bool}
+pub struct Note {pub id:i64,pub folder_id:i64,pub title:String,pub html:String,pub original:String,pub has_original:bool,pub version:String,pub deleted:bool}
 #[derive(Serialize)]
 pub struct Summary {pub id:i64,pub title:String,pub folder:String,pub folder_id:i64,pub deleted:bool,pub plain:String,pub pinned:bool}
 #[derive(Serialize)]
@@ -26,7 +32,7 @@ impl Store {
         db.busy_timeout(std::time::Duration::from_secs(5)).map_err(err)?;
         db.execute_batch("PRAGMA foreign_keys=ON;PRAGMA journal_mode=WAL;PRAGMA synchronous=FULL;").map_err(err)?;
         let version:i64=db.query_row("PRAGMA user_version",[],|r|r.get(0)).map_err(err)?;
-        if version>3 {return Err("База создана более новой версией приложения.".into());}
+        if version>4 {return Err("База создана более новой версией приложения.".into());}
         if version==0 {
             let tx=db.transaction().map_err(err)?;
             tx.execute_batch(include_str!("schema.sql")).map_err(err)?;tx.commit().map_err(err)?;
@@ -45,6 +51,13 @@ impl Store {
             tx.execute_batch("ALTER TABLE notes ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0; ALTER TABLE folders ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0; PRAGMA user_version=3;").map_err(err)?;
             tx.commit().map_err(err)?;
         }
+        if version<4 {
+            if version==3 {
+                let backup=path.with_extension(format!("before-v4-{}.sqlite",stamp()));
+                db.execute("VACUUM INTO ?1",[backup.to_string_lossy().as_ref()]).map_err(err)?;
+            }
+            db.execute_batch("CREATE INDEX IF NOT EXISTS revisions_note ON revisions(note_id,id); PRAGMA user_version=4;").map_err(err)?;
+        }
         db.create_scalar_function("nt_lower",1,rusqlite::functions::FunctionFlags::SQLITE_UTF8|rusqlite::functions::FunctionFlags::SQLITE_DETERMINISTIC,|context|{Ok(context.get::<String>(0)?.to_lowercase())}).map_err(err)?;
         Ok(Self{db})
     }
@@ -60,16 +73,19 @@ impl Store {
         rows.collect::<std::result::Result<Vec<_>,_>>().map_err(err)
     }
     pub fn note(&self,id:i64)->Result<Note> {
-        self.db.query_row("SELECT id,folder_id,title,html,original_html,modified_at,deleted FROM notes WHERE id=?1",[id],|r|Ok(Note{id:r.get(0)?,folder_id:r.get(1)?,title:r.get(2)?,html:r.get(3)?,original:r.get(4)?,version:r.get(5)?,deleted:r.get(6)?})).map_err(err)
+        self.db.query_row("SELECT id,folder_id,title,html,original_html,modified_at,deleted,source_json IS NOT NULL OR original_html<>'' FROM notes WHERE id=?1",[id],|r|Ok(Note{id:r.get(0)?,folder_id:r.get(1)?,title:r.get(2)?,html:r.get(3)?,original:r.get(4)?,has_original:r.get(7)?,version:r.get(5)?,deleted:r.get(6)?})).map_err(err)
     }
     pub fn save(&mut self,id:i64,title:&str,html:&str,plain:&str,expected:&str)->Result<String> {
+        self.save_grouped(id,title,html,plain,expected,None)
+    }
+    pub fn save_grouped(&mut self,id:i64,title:&str,html:&str,plain:&str,expected:&str,group:Option<&str>)->Result<String> {
         if html.len()>32*1024*1024 || title.len()>4096 {return Err("Заметка превышает лимит прототипа.".into());}
         let tx=self.db.transaction().map_err(err)?;
         let old:(String,String,i64,String)=tx.query_row("SELECT title,html,native,modified_at FROM notes WHERE id=?1 AND deleted=0",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?))).map_err(err)?;
-        if old.3!=expected {return Err("Заметка уже изменилась. Несохранённый текст оставлен в редакторе; сначала разрешите конфликт.".into());}
+        if old.3!=expected {return Err(SAVE_CONFLICT.into());}
         if old.0==title && old.1==html {return Ok(old.3);}
         let version=stamp();
-        tx.execute("INSERT INTO revisions(note_id,title,html,native,saved_at) VALUES(?1,?2,?3,?4,?5)",params![id,old.0,old.1,old.2,version]).map_err(err)?;
+        crate::history::record(&tx,id,(&old.0,&old.1,old.2),(title,html),&version,group)?;
         tx.execute("UPDATE notes SET title=?1,html=?2,plain_text=?3,indexed=?6,native=1,modified_at=?4 WHERE id=?5",params![title,html,plain,version,id,!plain.is_empty()||html.is_empty()]).map_err(err)?;
         tx.commit().map_err(err)?;Ok(version)
     }
@@ -143,9 +159,11 @@ impl Store {
     }
     pub fn revision(&self,id:i64,revision:Option<i64>)->Result<RevisionContent>{
         if let Some(rev)=revision{
-            self.db.query_row("SELECT title,html FROM revisions WHERE note_id=?1 AND id=?2",params![id,rev],|r|Ok(RevisionContent{title:r.get(0)?,html:r.get(1)?})).map_err(err)
+            let title=self.db.query_row("SELECT title FROM revisions WHERE note_id=?1 AND id=?2",params![id,rev],|r|r.get(0)).map_err(err)?;
+            Ok(RevisionContent{title,html:crate::history::load(&self.db,id,rev)?})
         }else{
             let (title,html,source):(String,String,Option<String>)=self.db.query_row("SELECT title,original_html,source_json FROM notes WHERE id=?1",[id],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?))).map_err(err)?;
+            if source.is_none() && !html.is_empty(){return Ok(RevisionContent{title,html})}
             let source=source.ok_or("У этой заметки нет оригинала импорта.")?;
             let meta:Value=serde_json::from_str(&source).map_err(err)?;
             Ok(RevisionContent{title:meta["name"].as_str().unwrap_or(&title).to_owned(),html})
@@ -181,7 +199,7 @@ impl Store {
     pub fn import_progress(&mut self,path:&Path,mut progress:impl FnMut(&str,usize,usize)->Result<()>)->Result<Value>{
         let input=File::open(path).map_err(|_|"Не удалось открыть ZIP.")?;
         let mut zip=zip::ZipArchive::new(input).map_err(|_|"Повреждён ZIP.")?;
-        if zip.len()>50000{return Err("Слишком много файлов в архиве.".into());}
+        if zip.len()>IMPORT_ENTRIES{return Err("Слишком много файлов в архиве.".into());}
         let mut names=BTreeSet::new();let mut total=0u64;let entries=zip.len();
         for i in 0..entries{
             progress("Проверка архива",i,entries)?;
@@ -189,12 +207,13 @@ impl Store {
             if name.starts_with('/')||name.contains(['\\',':','\0'])||name.split('/').any(|p|p==".."||p==".")||!names.insert(name)||file.unix_mode().map(|m|m&0o170000==0o120000).unwrap_or(false){return Err("ZIP содержит небезопасные или повторяющиеся пути.".into());}
             if file.is_dir(){continue;}if file.size()>32*1024*1024{return Err("Файл ZIP превышает 32 МиБ.".into());}
             total=total.checked_add(file.size()).ok_or("Слишком большой архив.")?;
-            if total>256*1024*1024{return Err("Распакованный ZIP превышает лимит 256 МиБ.".into());}
+            if total>16u64*1024*1024*1024{return Err("Распакованный ZIP превышает лимит 16 ГиБ.".into());}
         }
         let manifest=read_json(&mut zip,"manifest.json")?;
         if manifest["format"]!="notentica-export"||manifest["version"]!=1||manifest["scope"]!="active-notes-in-active-folders"{return Err("Нужна выгрузка Notentica v1.".into());}
         let folders=manifest["folders"].as_array().ok_or("Нет блокнотов.")?;let metadata=manifest["notes"].as_array().ok_or("Нет списка заметок.")?;
-        if folders.len()>2000||metadata.len()>20000{return Err("Слишком много объектов.".into());}
+        if folders.len()>IMPORT_FOLDERS{return Err("В одном архиве допускается до 10 000 папок.".into());}
+        if metadata.len()>IMPORT_NOTES{return Err("В одном архиве допускается до 50 000 заметок.".into());}
         let mut digest=Sha256::new();let mut folder_ids=BTreeSet::new();let mut note_ids=BTreeSet::new();
         for f in folders{if !folder_ids.insert(id(&f["id"])?) {return Err("Повторяющийся блокнот.".into());}digest.update(serde_json::to_vec(f).map_err(err)?);}
         for (i,meta) in metadata.iter().enumerate(){

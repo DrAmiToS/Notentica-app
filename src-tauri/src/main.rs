@@ -3,7 +3,9 @@ mod appearance;
 mod links;
 mod images;
 mod store;
+mod history;
 mod library;
+mod portable_backup;
 mod export;
 mod jobs;
 mod portable;
@@ -41,7 +43,16 @@ async fn access<T:Send+'static>(app:tauri::AppHandle,op:impl FnOnce(&mut library
 #[tauri::command] async fn list_notes(app:tauri::AppHandle)->Result<Vec<store::Summary>,String>{access(app,move|l|l.store.list()).await}
 #[tauri::command] async fn search_notes(folder:Option<i64>,trash:bool,term:String,offset:usize,app:tauri::AppHandle)->Result<Vec<store::Summary>,String>{access(app,move|l|l.store.search(folder,trash,&term,offset)).await}
 #[tauri::command] async fn load_note(id:i64,app:tauri::AppHandle)->Result<store::Note,String>{access(app,move|l|l.store.note(id)).await}
-#[tauri::command] async fn save_note(id:i64,title:String,html:String,plain:String,expected:String,app:tauri::AppHandle)->Result<String,String>{access(app,move|l|l.store.save(id,&title,&html,&plain,&expected)).await}
+#[tauri::command] async fn save_note(id:i64,title:String,html:String,plain:String,expected:String,history_group:Option<String>,app:tauri::AppHandle)->Result<String,String>{access(app,move|l|l.store.save_grouped(id,&title,&html,&plain,&expected,history_group.as_deref())).await.map_err(|e|if e==store::SAVE_CONFLICT{"note_conflict".into()}else{e})}
+#[tauri::command]
+async fn download_draft(title:String,html:String,app:tauri::AppHandle)->Result<bool,String>{
+    tauri::async_runtime::spawn_blocking(move||{
+        let Some(file)=app.dialog().file().add_filter("HTML",&["html"]).set_file_name("Notentica-draft.html").blocking_save_file() else{return Ok(false)};
+        let path=file.into_path().map_err(|_|"Некорректный путь.")?;
+        export::save_draft(&path,&title,&html)?;
+        Ok(true)
+    }).await.map_err(|_|"Не удалось сохранить черновик.")?
+}
 #[tauri::command] async fn new_note(folder_id:Option<i64>,app:tauri::AppHandle)->Result<i64,String>{access(app,move|l|l.store.create_in_folder(folder_id)).await}
 #[tauri::command] async fn list_folders(app:tauri::AppHandle)->Result<Vec<store::Folder>,String>{access(app,move|l|l.store.folders()).await}
 #[tauri::command] async fn create_folder(name:String,app:tauri::AppHandle)->Result<i64,String>{access(app,move|l|l.store.create_folder(&name)).await}
@@ -67,7 +78,7 @@ async fn access<T:Send+'static>(app:tauri::AppHandle,op:impl FnOnce(&mut library
 #[tauri::command] fn import_status(id:String,state:State<AppState>)->Result<jobs::Report,String>{state.jobs.status(&id)}
 #[tauri::command] fn cancel_import(id:String,state:State<AppState>)->Result<(),String>{state.jobs.cancel(&id)}
 #[tauri::command] async fn backup(app:tauri::AppHandle)->Result<bool,String>{
-    tauri::async_runtime::spawn_blocking(move||{let Some(file)=app.dialog().file().set_file_name("Notentica-backup.sqlite").blocking_save_file() else{return Ok(false);};let path=file.into_path().map_err(|_|"Некорректный путь.")?;app.state::<AppState>().library.lock().map_err(|_|"Хранилище занято.")?.store.backup(&path)?;Ok(true)}).await.map_err(|_|"Не удалось создать копию.")?
+    tauri::async_runtime::spawn_blocking(move||{let Some(file)=app.dialog().file().set_file_name("Notentica-backup.zip").blocking_save_file() else{return Ok(false);};let path=file.into_path().map_err(|_|"Некорректный путь.")?;portable_backup::save(&app.state::<AppState>().library.lock().map_err(|_|"Хранилище занято.")?.store,&path).map_err(|e|e.to_string())?;Ok(true)}).await.map_err(|_|"Не удалось создать копию.")?
 }
 #[tauri::command] async fn load_external_image(url:String)->Result<images::LoadedImage,String>{tauri::async_runtime::spawn_blocking(move||images::fetch_image(&url)).await.map_err(|_|"Загрузка не выполнена.")?}
 #[tauri::command] async fn start_html_export(app:tauri::AppHandle)->Result<Option<export::Info>,String>{
@@ -84,9 +95,17 @@ async fn access<T:Send+'static>(app:tauri::AppHandle,op:impl FnOnce(&mut library
 #[tauri::command] async fn prepare_purge(id:Option<i64>,app:tauri::AppHandle)->Result<library::PurgePreview,String>{access(app,move|l|l.prepare_purge(id)).await}
 #[tauri::command] async fn confirm_purge(ticket:String,app:tauri::AppHandle)->Result<String,String>{access(app,move|l|l.purge(&ticket)).await}
 #[tauri::command] async fn cancel_purge(app:tauri::AppHandle)->Result<(),String>{access(app,|l|{l.cancel_purge();Ok(())}).await}
+#[tauri::command] async fn retention_get(app:tauri::AppHandle)->Result<library::Retention,String>{access(app,|l|Ok(l.retention())).await}
+#[tauri::command] async fn storage_usage(app:tauri::AppHandle)->Result<serde_json::Value,String>{access(app,|l|l.storage_usage()).await}
+#[tauri::command] async fn retention_change(policy:library::Retention,previous:library::Retention,preview:Option<library::CleanupPreview>,app:tauri::AppHandle)->Result<Option<library::CleanupPreview>,String>{
+    access(app,move|l|l.change_retention(policy,previous,preview)).await
+}
+#[tauri::command] async fn clear_history(app:tauri::AppHandle)->Result<bool,String>{access(app,|l|l.cleanup(true)).await}
+#[tauri::command] async fn cleanup_due(app:tauri::AppHandle)->Result<bool,String>{access(app,|l|l.cleanup(false)).await}
 #[tauri::command] async fn library_status(app:tauri::AppHandle)->Result<library::Status,String>{access(app,|l|Ok(l.status())).await}
 #[tauri::command] async fn set_automatic_backups(enabled:bool,app:tauri::AppHandle)->Result<library::Status,String>{access(app,move|l|l.set_automatic(enabled)).await}
 #[tauri::command] async fn automatic_backup(app:tauri::AppHandle)->Result<Option<String>,String>{access(app,|l|l.automatic_backup()).await}
+#[tauri::command] async fn open_backup_directory(app:tauri::AppHandle)->Result<(),String>{access(app,|l|l.open_backups()).await}
 #[tauri::command] async fn choose_backup_directory(app:tauri::AppHandle)->Result<Option<library::Status>,String>{
     let handle=app.clone();tauri::async_runtime::spawn_blocking(move||{
         let Some(file)=handle.dialog().file().blocking_pick_folder() else{return Ok(None)};
@@ -103,7 +122,7 @@ async fn access<T:Send+'static>(app:tauri::AppHandle,op:impl FnOnce(&mut library
 }
 #[tauri::command] async fn prepare_restore(app:tauri::AppHandle)->Result<Option<library::RestorePreview>,String>{
     tauri::async_runtime::spawn_blocking(move||{
-        let Some(file)=app.dialog().file().add_filter("Резервная копия Notentica",&["sqlite","db"]).blocking_pick_file() else{return Ok(None)};
+        let Some(file)=app.dialog().file().add_filter("Резервная копия Notentica",&["zip","sqlite","db"]).blocking_pick_file() else{return Ok(None)};
         let path=file.into_path().map_err(|_|"Некорректный путь.")?;
         app.state::<AppState>().library.lock().map_err(|_|"Хранилище занято.")?.prepare_restore(&path).map(Some)
     }).await.map_err(|_|"Не удалось проверить копию.".to_string())?
@@ -161,7 +180,7 @@ fn main(){
                 if web.is_minimized().unwrap_or(false){let _=web.unminimize();}
                 let _=web.eval("window.notenticaRequestClose ? window.notenticaRequestClose() : window.__TAURI__.core.invoke('close_window')");}
         }})
-        .invoke_handler(tauri::generate_handler![app_info,open_project_page,open_external_link,window_zoom,window_ready,window_appearance,update_status,update_check,update_skip,update_download,update_install,prepare_purge,confirm_purge,cancel_purge,start_html_export,next_html_export,append_html_export,finish_html_export,cancel_html_export,library_status,set_automatic_backups,automatic_backup,choose_backup_directory,relocate_storage,prepare_restore,confirm_restore,cancel_restore,system_appearance,storage_location,pin_note,pin_folder,rename_note,set_deleted,list_revisions,load_revision,restore_revision,unindexed_notes,index_text,list_notes,search_notes,load_note,save_note,new_note,list_folders,create_folder,rename_folder,delete_empty_folder,move_note,start_import,import_status,cancel_import,backup,load_external_image,close_window,smoke_enabled,smoke_report])
+        .invoke_handler(tauri::generate_handler![app_info,open_project_page,open_external_link,window_zoom,window_ready,window_appearance,update_status,update_check,update_skip,update_download,update_install,prepare_purge,confirm_purge,cancel_purge,start_html_export,next_html_export,append_html_export,finish_html_export,cancel_html_export,retention_get,storage_usage,retention_change,clear_history,cleanup_due,library_status,set_automatic_backups,automatic_backup,open_backup_directory,choose_backup_directory,relocate_storage,prepare_restore,confirm_restore,cancel_restore,system_appearance,storage_location,pin_note,pin_folder,rename_note,set_deleted,list_revisions,load_revision,restore_revision,unindexed_notes,index_text,list_notes,search_notes,load_note,save_note,download_draft,new_note,list_folders,create_folder,rename_folder,delete_empty_folder,move_note,start_import,import_status,cancel_import,backup,load_external_image,close_window,smoke_enabled,smoke_report])
         .build(tauri::generate_context!()).expect("Не удалось запустить Notentica")
         .run(|app,event|{if matches!(event,tauri::RunEvent::Exit){window_session::save(app);}});
 }

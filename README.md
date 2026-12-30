@@ -1,6 +1,8 @@
 # Notentica — заметки
 
-Приложение для заметок на Windows и Linux: **Rust + Tauri + SQLite**, интерфейс на русском языке. Текущая версия работает офлайн и хранит заметки на устройстве. Поддерживается [обновление приложения](docs/UPDATES.md), включая portable.
+Русскоязычный редактор заметок для Windows, Linux и собственного веб-сервера. Настольное приложение работает офлайн. Серверная версия поддерживает несколько пользователей. Переносите заметки через ZIP, автоматической синхронизации пока нет.
+
+[Руководство пользователя](docs/USER-GUIDE.md) · [Установка сервера](server/README.md) · [Обновления](docs/UPDATES.md)
 
 ## Возможности
 
@@ -17,6 +19,7 @@
 
 Готовые сборки доступны на странице [последнего выпуска](https://github.com/DrAmiToS/Notentica-app/releases/latest):
 
+- PHP 8.4+ и HTTPS — [сервер](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-web.zip) или [хостинг с public_html](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-web-shared.zip).
 - Windows: [установщик](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-windows-x64-setup.exe) или [portable ZIP](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-windows-x64-portable.zip).
 - Linux: [DEB-пакет](https://github.com/DrAmiToS/Notentica-app/releases/latest/download/Notentica-linux-x64.deb) (базовая среда — Ubuntu 24.04; проверен также Debian 13).
 
@@ -64,3 +67,5 @@ Windows использует системный WebView2, Linux — GTK/WebKitGT
 ## Обратная связь
 
 [Сообщить о проблеме или предложить улучшение](https://github.com/DrAmiToS/Notentica-app/issues/new/choose). Та же ссылка доступна в «Настройки → Инфо». Обращения публичные: используйте вымышленные примеры вместо личных заметок.
+
+[Работа с заметками, резервные копии и восстановление](docs/USER-GUIDE.md)

@@ -30,7 +30,7 @@ export function createUpdates({invoke,install,canInstall,clock=()=>Date.now()}){
   $('update-close').disabled=working;
   $('update-later').textContent=state.ready?'Обновить позже':'Скачать сейчас, обновить позже';
   $('update-check').disabled=!enabled||checking||state.phase!=='idle'||working;
-  $('update-check-status').textContent=!enabled?'Автообновление недоступно для этого способа запуска.':checking||state.phase==='checking'?'Проверяем обновления…':checkError?checkError:state.phase==='downloading'?'Загружаем обновление. Подробности — по кнопке рядом.':state.error?(state.version?'Не удалось завершить операцию обновления. Подробности — в окне выпуска.':'Не удалось проверить обновления. Попробуйте ещё раз.'):state.version?`Доступна версия ${state.version}${state.ready?' — готова к установке':''}.`:'Новых обновлений нет (пропущенные версии не показываются).';
+  $('update-check-status').textContent=!enabled?'Автообновление недоступно для этого способа запуска.':checking||state.phase==='checking'?'Проверяем обновления…':checkError?checkError:state.phase==='downloading'?'Загружаем обновление. Подробности — по кнопке рядом.':state.error?(state.version?'Не удалось завершить операцию обновления. Подробности — в окне выпуска.':`Не удалось проверить обновления: ${state.error}`):state.version?`Доступна версия ${state.version}${state.ready?' — готова к установке':''}.`:'Новых обновлений нет (пропущенные версии не показываются).';
  }
  function watch(){clearTimeout(poll);if(enabled)poll=setTimeout(tick,(state?.phase==='checking'||state?.phase==='downloading'||queued)?700:15000);}
  async function refresh(){state=await invoke('update_status');render();return state;}

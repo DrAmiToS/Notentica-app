@@ -21,7 +21,7 @@ const {chromium}=require('playwright'),fs=require('node:fs'),path=require('node:
    localStorage.setItem('notentica-appearance-v1',JSON.stringify({theme:s.theme}));window.nativeCalls=[];
    window.__TAURI__={core:{invoke:async(name,args={})=>{
     if(name==='window_zoom'||name==='window_ready'||name==='window_appearance'||name==='close_window'){window.nativeCalls.push({name,...args});return;}
-    switch(name){case 'system_appearance':return {dark:s.system,accent:null};case 'storage_location':return '/synthetic/startup';case 'list_notes':case 'list_folders':case 'search_notes':case 'unindexed_notes':return [];case 'smoke_enabled':return false;case 'automatic_backup':return null;case 'library_status':return {directory:'/synthetic/startup',automatic:true};case 'update_status':return {supported:false,phase:'idle',current:'test'};default:throw Error(name);}
+    switch(name){case 'system_appearance':return {dark:s.system,accent:null};case 'storage_location':return '/synthetic/startup';case 'list_notes':case 'list_folders':case 'search_notes':case 'unindexed_notes':return [];case 'smoke_enabled':return false;case 'automatic_backup':return null;case 'cleanup_due':return false;case 'retention_get':return {history:0,trash:0,interval:1};case 'library_status':return {directory:'/synthetic/startup',automatic:true};case 'update_status':return {supported:false,phase:'idle',current:'test'};default:throw Error(name);}
    }}};
   },scenario);
   await page.goto('http://notentica.test/',{waitUntil:'commit'});

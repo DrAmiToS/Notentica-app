@@ -8,6 +8,12 @@ function fixture(t){
  fs.writeFileSync(path.join(root,'RELEASE.md'),'# Notentica 0.7.0\n\n[Инструкция](docs/UPDATES.md)\n');fs.writeFileSync(path.join(root,'package.json'),JSON.stringify({dependencies:{tinymce:'8.12.0','tinymce-i18n':'26.12.21'}}));
  const c=context(env,root),{privateKey,publicKey}=crypto.generateKeyPairSync('ed25519');
  fs.writeFileSync(path.join(root,'src-tauri/update-public-key.txt'),Buffer.from(publicKey.export({format:'jwk'}).x,'base64url').toString('base64'));
+ const server=crypto.generateKeyPairSync('ed25519');
+ fs.mkdirSync(path.join(root,'server/src'),{recursive:true});
+ fs.writeFileSync(path.join(root,'server/src/update-public-key.txt'),Buffer.from(server.publicKey.export({format:'jwk'}).x,'base64url').toString('base64'));
+ function webFile(name){const b=Buffer.from(name);fs.writeFileSync(path.join(input,name),b);return {size:b.length,sha256:crypto.createHash('sha256').update(b).digest('hex')};}
+ const raw=Buffer.from(JSON.stringify({format:'notentica-web-update',schema:1,php:80400,version:c.version,notes:c.notes,url:c.web+'/releases/download/'+c.tag+'/Notentica-web.zip',...webFile('Notentica-web.zip'),shared:webFile('Notentica-web-shared.zip')}));
+ fs.writeFileSync(path.join(input,'Notentica-web-update.json'),JSON.stringify({payload:raw.toString('base64'),signature:crypto.sign(null,raw,server.privateKey).toString('base64')}));
  const platforms={};
  for(const [platform,name] of Object.entries({'windows-x64-nsis':'Notentica-windows-x64-setup.exe','windows-x64-portable':'Notentica-windows-x64-portable.zip','linux-x64-deb':'Notentica-linux-x64.deb'})){
   const bytes=Buffer.from('synthetic '+name);fs.writeFileSync(path.join(input,name),bytes);platforms[platform]={url:`${c.web}/releases/download/${c.tag}/${name}`,size:bytes.length,sha256:crypto.createHash('sha256').update(bytes).digest('hex')};
@@ -36,15 +42,15 @@ function fixture(t){
 }
 test('creates only a draft with four verified files, source tag and three checksums',async t=>{
  const f=fixture(t),result=await createDraft(f.c,f.input,f.api);
- assert.equal(f.state.release.draft,true);assert.equal(result.assets.length,4);assert.equal(f.state.release.tag_name,'v0.7.0');
- assert.ok(f.state.release.body.includes('/blob/v0.7.0/docs/UPDATES.md'));assert.equal(f.state.release.body.match(/[a-f0-9]{64}  Notentica-/g).length,3);
+ assert.equal(f.state.release.draft,true);assert.equal(result.assets.length,7);assert.equal(f.state.release.tag_name,'v0.7.0');
+ assert.ok(f.state.release.body.includes('/blob/v0.7.0/docs/UPDATES.md'));assert.equal(f.state.release.body.match(/[a-f0-9]{64}  Notentica-/g).length,5);
  assert.equal(f.state.writes[0].p,'/git/refs');assert.equal(f.state.writes.some(w=>w.body?.draft===false),false);
 });
 test('retries resume a partial upload without moving the tag or replacing assets',async t=>{
  const f=fixture(t);f.state.failUpload='Notentica-windows-x64-portable.zip';await assert.rejects(createDraft(f.c,f.input,f.api),/Network failed/);
  assert.equal(f.state.assets.length,1);assert.ok(f.state.release.name.includes('подготовка'));f.state.failUpload=null;
  await createDraft(f.c,f.input,f.api);const writes=f.state.writes.length;await createDraft(f.c,f.input,f.api);
- assert.equal(f.state.assets.length,4);assert.equal(f.state.writes.filter(w=>w.p==='/git/refs').length,1);assert.equal(f.state.writes.length,writes+1); // only refreshes the draft description
+ assert.equal(f.state.assets.length,7);assert.equal(f.state.writes.filter(w=>w.p==='/git/refs').length,1);assert.equal(f.state.writes.length,writes+1); // only refreshes the draft description
 });
 test('published releases and conflicting tags are never changed',async t=>{
  const f=fixture(t);f.state.release={tag_name:f.c.tag,draft:false};await assert.rejects(preflight(f.c,f.api),/уже опубликован/);assert.equal(f.state.writes.length,0);
@@ -71,7 +77,7 @@ test('recovers its own GitHub placeholder without replacing files or moving tags
  const f=fixture(t);await createDraft(f.c,f.input,f.api);
  f.state.release.tag_name='untagged-placeholder';const count=f.state.writes.length;
  await createDraft(f.c,f.input,f.api);
- assert.equal(f.state.release.tag_name,f.c.tag);assert.equal(f.state.assets.length,4);
+ assert.equal(f.state.release.tag_name,f.c.tag);assert.equal(f.state.assets.length,7);
  assert.ok(f.state.writes.slice(count).every(w=>w.method==='PATCH'&&w.body.tag_name===f.c.tag));
  f.state.release.tag_name='untagged-placeholder';f.state.release.draft=false;
  await assert.rejects(preflight(f.c,f.api),/уже опубликован/);
@@ -80,7 +86,7 @@ test('reuse validates source, successful package/sign jobs and unexpired artifac
  const f=fixture(t),env={...f.env,NOTENTICA_REUSE_RUN:'456',NOTENTICA_DRAFT_REQUESTED:'true'};
  const run={status:'completed',head_branch:'main',event:'workflow_dispatch',path:'.github/workflows/installers.yml',head_repository:{full_name:f.c.repo},head_sha:f.c.sha};
  const jobs=['package (ubuntu-24.04, deb, linux-x64)','package (windows-2022, nsis, windows-x64)','sign-update'].map(name=>({name,conclusion:'success'}));
- const artifacts=['Notentica-linux-x64','Notentica-windows-x64','Notentica-update-metadata'].map(name=>({name,expired:false}));
+ const artifacts=['Notentica-linux-x64','Notentica-windows-x64','Notentica-web','Notentica-update-metadata'].map(name=>({name,expired:false}));
  const api=async url=>url.includes('/jobs?')?{jobs}:url.includes('/artifacts?')?{artifacts}:run;
  assert.deepEqual(await resolveSource(env,api),{sha:f.c.sha,run:'456',needs_signing:false});
  for(const field of ['head_branch','path']){const saved=run[field];run[field]='foreign';await assert.rejects(resolveSource(env,api));run[field]=saved;}

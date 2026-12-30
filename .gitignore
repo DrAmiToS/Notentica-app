@@ -48,3 +48,11 @@
 *.tar
 *.tar.gz
 *.tgz
+
+# Self-hosted installation state is never source code
+/server/var/
+/server/config.local.php
+
+# Local-only web regression harness and superseded draft notes
+/server/tests/
+/server/Release.md

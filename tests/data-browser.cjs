@@ -15,7 +15,7 @@ const fs=require('node:fs'),path=require('node:path'),assert=require('node:asser
    window.test.calls.push(cmd);const n=notes.find(n=>n.id===a.id);
    switch(cmd){
     case 'system_appearance':return {dark:false,accent:null};case 'storage_location':return '/synthetic/library';
-    case 'library_status':return {directory:'/synthetic/library',backup_directory:'/synthetic/backups',automatic:true,last_backup:null};
+    case 'cleanup_due':return false;case 'retention_get':return {history:0,trash:0,interval:1};case 'library_status':return {directory:'/synthetic/library',backup_directory:'/synthetic/backups',automatic:true,last_backup:null};
     case 'automatic_backup':return null;case 'unindexed_notes':return [];case 'smoke_enabled':return false;
     case 'list_notes':return structuredClone(notes);case 'list_folders':return [{id:1,name:'Тест',notes:notes.filter(n=>!n.deleted).length}];
     case 'search_notes':window.test.activeSearch++;window.test.maxSearch=Math.max(window.test.maxSearch,window.test.activeSearch);await new Promise(r=>setTimeout(r,window.test.searchDelay));window.test.activeSearch--;return structuredClone(notes.filter(n=>n.deleted===a.trash&&(!a.folder||n.folder_id===a.folder)&&(n.title+' '+n.plain).toLowerCase().includes(a.term.toLowerCase())).slice(a.offset,a.offset+100));

@@ -1,0 +1,36 @@
+name: Notentica Web
+on:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          npm ci --ignore-scripts
+          mkdir -p .cache
+          python3 tools/make_fixtures.py
+          python3 tools/make_clipboard_fixtures.py
+          NOTENTICA_WEB_VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version") node tools/build-server.cjs
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
+        with:
+          php-version: '8.4'
+          extensions: mbstring, pdo_sqlite, zip, sodium, curl
+          coverage: none
+      - run: |
+          find artifacts/selfhosted -name '*.php' -exec php -l {} +
+          ./node_modules/.bin/playwright install --with-deps chromium
+          NOTENTICA_CHROMIUM=$(node -p "require('playwright').chromium.executablePath()") node tests/editor-integration.cjs
+          python3 tools/package_server.py
+          mv artifacts/Notentica-web-prototype.zip artifacts/Notentica-web.zip
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Notentica-web
+          path: |
+            artifacts/Notentica-web.zip
+            artifacts/Notentica-web-shared.zip
+          if-no-files-found: error

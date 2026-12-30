@@ -1,0 +1,60 @@
+/* Server capabilities only; the editor's visual design remains shared. */
+#storage-location,.desktop-backups,#storage-move,#backup-directory,.update-settings,.interface-zoom-setting,label[for=interface-zoom],#zoom-error{display:none!important}
+.interface-zoom-setting+.hint{display:none!important}
+#web-logout{border:1px solid var(--line);background:var(--panel);margin-top:12px}.web-session-warning{position:fixed;top:0;left:0;right:0;z-index:10000;padding:12px;background:var(--surface);color:var(--ink);border-bottom:2px solid var(--accent)}.web-session-warning a{color:var(--accent)}
+.web-form{display:grid;gap:12px}.web-form label{display:grid;gap:5px}.web-form input:not([type=checkbox]),.web-form select{width:100%;box-sizing:border-box}.web-form input[type=checkbox]{width:auto;justify-self:start}.web-actions{display:flex;gap:8px;flex-wrap:wrap}.web-users{max-height:300px;overflow:auto;margin:12px 0}.web-user-row{border:1px solid var(--line);border-radius:6px;padding:12px;margin:8px 0}.web-user-row p{margin:6px 0}.web-account-dialog{width:min(440px,calc(100vw - 32px));max-height:85vh;overflow:auto}.web-account-dialog>button{margin-top:12px}.web-release-notes{max-height:200px;overflow:auto;white-space:pre-wrap;font:inherit;padding:12px;border:1px solid var(--line)}
+
+.settings-layout>section{max-height:calc(90vh - 140px);overflow:auto;padding-right:6px}#web-users-refresh,#web-update-check,.web-user-row button{border:1px solid var(--line);background:var(--panel)}
+#settings-dialog{width:min(790px,94vw)}
+@media(min-width:761px){#settings-dialog .settings-layout{grid-template-columns:188px minmax(0,1fr);gap:22px}}
+#settings-dialog nav button{display:flex;align-items:center;gap:8px}
+#settings-dialog nav .icon{margin:0;flex:none}
+.web-form{grid-template-columns:minmax(0,1fr);gap:14px}
+.web-form input,.web-form select{margin:0;min-width:0}
+.web-form .web-check{display:flex;gap:9px;align-items:center;cursor:pointer}
+.web-account-dialog{width:min(470px,94vw);padding:22px}
+.web-account-dialog .web-actions{order:10;justify-content:flex-end;margin-top:6px;border-top:1px solid var(--line);padding-top:16px}
+.web-actions button{border:1px solid var(--line);text-align:center}
+.web-account-dialog p{margin:0;line-height:1.55}
+.web-account-dialog>[role=status]:not(:empty){margin-top:12px}
+.web-form .web-code{font:12px monospace;letter-spacing:0;padding:8px 5px}
+.web-copy{justify-self:start}
+#web-password-fields{margin-top:16px}
+
+#web-logout{display:inline-flex;align-items:center;gap:6px}
+.web-user-row{overflow-wrap:anywhere}
+@media(max-width:760px){#settings-dialog .settings-layout{display:block}#settings-dialog nav{display:flex;flex-wrap:wrap;border:0;margin-bottom:12px}#settings-dialog nav button{width:auto}#settings-dialog section{max-height:none;overflow:visible}}
+
+.cron-copy{display:flex;align-items:center;gap:8px}
+.cron-copy input{font:12px monospace;flex:1}
+#web-cron-copy{border:1px solid var(--line);background:var(--panel)}
+#web-cron-status{align-self:center}
+.cron-error{color:#b33024}body.dark .cron-error{color:#ff9588}
+#web-cron-detail{margin:6px 0 12px}
+#web-cron-mode{margin-left:6px}
+
+#devices{max-height:210px;overflow:auto}
+
+#web-cron-ok [role="img"]{color:#187440;font-weight:700}
+body.dark #web-cron-ok [role="img"]{color:#75dba0}
+#web-cron-alert{margin-bottom:10px}
+#users-fold{border:0}
+#users-fold>summary{padding-top:2px}
+#admin-settings .data-group .check-label{margin:16px 0 10px}
+#admin-settings .data-group>h3:has(#web-cron-ok){margin:0}
+#web-cron-detail{margin-bottom:0}
+#db-status:empty{display:none}
+.db-schedule{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.db-schedule label{margin-right:auto}
+.db-schedule input{margin:0}
+#db-config,#db-restore{border:1px solid var(--line);font-size:12px}
+#migration-guide{padding:10px 12px;margin:10px 0;background:var(--panel);border-radius:5px}
+#migration-guide li+li{margin-top:8px}
+#migration-guide ol{padding-left:20px}
+#migration-toggle[aria-expanded=true]{border-color:var(--accent)}
+.data-group h4{margin:16px 0 8px}
+.backup-list{max-height:194px;overflow:auto;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:0 12px}
+.backup-list>div{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:9px 0;flex-wrap:wrap}
+.backup-list>div+div{border-top:1px solid var(--line)}
+.backup-list small{display:block;margin:2px 0 0}
+#settings-dialog .backup-list button{padding:5px 9px}
